@@ -27,6 +27,20 @@ test("streamThinkingBeforeCommit rejects non-boolean defaults and alias policies
 	}
 });
 
+test("retryAfterCommit inherits defaults, permits per-alias overrides, and rejects non-booleans", () => {
+	const config = parseAliasConfig({
+		$defaults: { retryAfterCommit: true },
+		inherited: "provider/model", disabled: { targets: "provider/model", retryAfterCommit: false },
+	});
+	assert.equal(config.policyFor("inherited").retryAfterCommit, true);
+	assert.equal(config.policyFor("disabled").retryAfterCommit, false);
+	assert.equal(parseAliasConfig({ coder: "provider/model" }).policyFor("coder").retryAfterCommit, undefined);
+	for (const value of [null, 0, "true", {}]) {
+		assert.throws(() => parseAliasConfig({ $defaults: { retryAfterCommit: value }, coder: "provider/model" }), /retryAfterCommit must be a boolean/);
+		assert.throws(() => parseAliasConfig({ coder: { targets: "provider/model", retryAfterCommit: value } }), /retryAfterCommit must be a boolean/);
+	}
+});
+
 const PATH = "/fake/model-alias.json";
 
 function configText(resetSuccesses: number, targets: readonly string[] = ["provider/first"]): string {

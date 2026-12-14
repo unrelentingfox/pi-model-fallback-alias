@@ -32,6 +32,8 @@ export { renderStatusTick, startSession } from "./src/status/session-status.ts";
 export type { AliasSessionContext, RenderStatusTickOptions } from "./src/status/session-status.ts";
 
 const PROVIDER_ID = "alias";
+/** Sent as a new user turn after a retryAfterCommit failure, as a user would. */
+export const RETRY_PROMPT = "try again";
 const DEBUG_LOG = createDebugLog();
 const TARGET_COOLDOWNS = createSharedCooldownRegistry({ debugLog: DEBUG_LOG });
 
@@ -58,6 +60,7 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 	const { aliases } = aliasConfig;
 	let pendingConfigWarnings = [...aliasConfig.warnings];
 	let pendingSettingWarnings = [...aliasConfig.settingWarnings];
+	let retryPending = false;
 	debugLog.log("extension-load", { mapPath: MAP_PATH, aliases: [...aliases.keys()] });
 	if (aliases.size === 0) return;
 
@@ -134,6 +137,7 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 		},
 		onFailover(data) {
 			if (data.nextTarget) session.activeTargets.set(data.role, data.nextTarget);
+			if (data.retryAfterCommit && data.nextTarget) retryPending = true;
 			reportFailover(data, session, debugLog);
 			appendFailoverEntry(pi, data, debugLog);
 			publishStatus();
@@ -187,7 +191,25 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 	});
 
 	pi.on("session_shutdown", () => {
+		retryPending = false;
 		stopStatusRefresh();
+	});
+
+	// Pi drops errored responses from model context, so the retry resends the
+	// same request; the failed target's cooldown routes it to the next target.
+	pi.on("input", () => {
+		retryPending = false;
+	});
+	pi.on("message_end", (event) => {
+		const message = event.message as { role?: string; stopReason?: string };
+		if (message.role === "assistant" && message.stopReason !== "error") retryPending = false;
+	});
+	pi.on("agent_settled", (event, ctx) => {
+		const retry = retryPending;
+		retryPending = false;
+		if (!retry || !ctx.hasUI || (event as { aborted?: boolean }).aborted) return;
+		debugLog.log("retry-after-commit", { prompt: RETRY_PROMPT });
+		pi.sendUserMessage(RETRY_PROMPT);
 	});
 
 	pi.on("model_select", (event, ctx) => {

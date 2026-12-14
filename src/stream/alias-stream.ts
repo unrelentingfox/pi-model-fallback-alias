@@ -141,12 +141,13 @@ function createFallbackStream(
 				...metadataByTarget.get(sample.targetRef),
 			}),
 		onTimeout: (targetRef, reason) => debugLog.log("attempt-timeout", { role: aliasModel.id, targetRef, reason }),
-		warn: (failedTarget, reason, nextTarget, cooldown) =>
+		warn: (failedTarget, reason, nextTarget, cooldown, retryAfterCommit) =>
 			onFailover({
 				role: aliasModel.id,
 				failedTarget,
 				...(nextTarget ? { nextTarget } : {}),
 				reason,
+				...(retryAfterCommit ? { retryAfterCommit } : {}),
 				cooldownMs: cooldown.durationMs,
 				failCount: cooldown.failCount,
 				timestamp: Date.now(),

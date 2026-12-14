@@ -27,6 +27,7 @@ export interface CooldownPolicy {
 /** Fully resolved policy: built-in defaults, then `$defaults`, then alias overrides. */
 export interface AliasPolicy {
 	streamThinkingBeforeCommit?: boolean;
+	retryAfterCommit?: boolean;
 	timeouts?: AttemptTimeouts;
 	cooldown: CooldownPolicy;
 }
@@ -34,6 +35,7 @@ export interface AliasPolicy {
 /** Partial policy as written in `$defaults` or an object-form alias entry. */
 export interface AliasPolicyInput {
 	streamThinkingBeforeCommit?: boolean;
+	retryAfterCommit?: boolean;
 	timeouts?: AttemptTimeouts;
 	cooldown?: Partial<CooldownPolicy>;
 }
@@ -63,6 +65,8 @@ export interface FailoverEntryData extends Partial<ProviderResponseMetadata> {
 	failedTarget: string;
 	nextTarget?: string;
 	reason: string;
+	/** The failure followed visible output; the request is retried as a new turn. */
+	retryAfterCommit?: boolean;
 	cooldownMs: number;
 	failCount: number;
 	timestamp: number;
@@ -123,7 +127,13 @@ export interface FallbackOptions<Event extends StreamEventLike> {
 	signal?: Pick<AbortSignal, "aborted">;
 	open(target: string, attemptSignal?: AbortSignal): Promise<AsyncIterable<Event>>;
 	forward(event: Event): void | Promise<void>;
-	warn(failedTarget: string, reason: string, nextTarget: string | undefined, cooldown: CooldownUpdate): void;
+	warn(
+		failedTarget: string,
+		reason: string,
+		nextTarget: string | undefined,
+		cooldown: CooldownUpdate,
+		retryAfterCommit?: boolean,
+	): void;
 	snapshot?(event: Event): Event;
 	onAttemptAbandoned?(): void | Promise<void>;
 	timers?: TimerApi;

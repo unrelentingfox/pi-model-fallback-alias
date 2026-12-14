@@ -55,8 +55,8 @@ Aliases live in `<agent-dir>/model-alias.json`, normally
 ```
 
 Each key registers `alias/<key>` as a Pi model. A value can be a model string,
-an ordered array, or an object with `targets`, `timeouts`, `cooldown`, and
-`streamThinkingBeforeCommit`.
+an ordered array, or an object with `targets`, `timeouts`, `cooldown`,
+`streamThinkingBeforeCommit`, and `retryAfterCommit`.
 
 `streamThinkingBeforeCommit` is an optional boolean, defaulting to `false`.
 Set it in `$defaults` to enable live thinking for all aliases, or in an
@@ -76,6 +76,16 @@ switch targets. Abandoned thinking disappears on fallback and is not saved in
 the final assistant message or sent in later model context. The stream emits
 one public start and one terminal event; final content belongs only to the last
 target. This does not reclassify prose as thinking or combine thinking with text.
+
+`retryAfterCommit` is an optional boolean, defaulting to `false`, set the same
+way. When enabled, a target that fails after its text or tool output is visible,
+for example a provider policy block in mid-stream, enters cooldown while another
+target remains, and the failure stays in the transcript unchanged. After the run
+settles, the extension sends `try again` as a new user turn, as a user would; the
+cooldown routes that request to the next target. Pi leaves failed responses out
+of model context, so no model receives the failed partial output. The retry is
+skipped when the user types first, a later response succeeds, the run was
+aborted, or the session has no UI. A failure on the last target sends no retry.
 
 `timeouts` applies while another target remains:
 
@@ -116,7 +126,7 @@ Use an alias anywhere Pi accepts a model reference:
 
 - Failover advances on resolution, authentication, connection, and HTTP errors
   until output commits. It never swaps providers after text or tool output is
-  visible.
+  visible; `retryAfterCommit` retries such failures as a new turn instead.
 - By default, start and thinking events are buffered before commit. Enable
   `streamThinkingBeforeCommit` to show thinking while keeping pre-output failover.
 - Failed concrete targets enter an exponential cooldown. State is shared by

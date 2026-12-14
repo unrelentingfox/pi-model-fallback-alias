@@ -12,6 +12,8 @@ import type {
 
 export const BUILT_IN_POLICY: AliasPolicy = { cooldown: BUILT_IN_COOLDOWN_POLICY };
 
+const POLICY_KEYS = ["timeouts", "cooldown", "streamThinkingBeforeCommit", "retryAfterCommit"] as const;
+
 export function parseAliasConfig(value: unknown): AliasConfig {
 	if (!isRecord(value)) throw new Error("expected a JSON object");
 
@@ -48,8 +50,10 @@ function resolvePolicy(role: string, base: AliasPolicy, overrides: AliasPolicyIn
 		cooldown.baseMs = cooldown.capMs;
 	}
 	const streamThinkingBeforeCommit = overrides.streamThinkingBeforeCommit ?? base.streamThinkingBeforeCommit;
+	const retryAfterCommit = overrides.retryAfterCommit ?? base.retryAfterCommit;
 	return {
 		...(streamThinkingBeforeCommit === undefined ? {} : { streamThinkingBeforeCommit }),
+		...(retryAfterCommit === undefined ? {} : { retryAfterCommit }),
 		...(timeouts ? { timeouts } : {}),
 		cooldown,
 	};
@@ -57,7 +61,7 @@ function resolvePolicy(role: string, base: AliasPolicy, overrides: AliasPolicyIn
 
 function parseDefaultsPolicy(value: unknown): AliasPolicyInput {
 	if (value === undefined) return {};
-	const validKeys = new Set(["timeouts", "cooldown", "cooldownResetSuccesses", "streamThinkingBeforeCommit"]);
+	const validKeys = new Set([...POLICY_KEYS, "cooldownResetSuccesses"]);
 	if (!isRecord(value) || Object.keys(value).some((key) => !validKeys.has(key))) {
 		throw new Error('invalid mapping for "$defaults"');
 	}
@@ -112,7 +116,7 @@ function invalidSettings(setting: string, reason: string): {
 function parseRoleConfig(role: string, value: unknown): { targets: readonly string[]; policy: AliasPolicyInput } {
 	if (!role) throw new Error('invalid mapping for ""');
 	if (!isRecord(value)) return { targets: normalizeTargets(role, value), policy: {} };
-	const validKeys = new Set(["targets", "timeouts", "cooldown", "streamThinkingBeforeCommit"]);
+	const validKeys = new Set([...POLICY_KEYS, "targets"]);
 	if (Object.keys(value).some((key) => !validKeys.has(key)) || !("targets" in value)) {
 		throw new Error(`invalid mapping for "${role}"`);
 	}
@@ -120,16 +124,23 @@ function parseRoleConfig(role: string, value: unknown): { targets: readonly stri
 }
 
 function parsePolicyFields(role: string, value: Record<string, unknown>): AliasPolicyInput {
-	if (value.streamThinkingBeforeCommit !== undefined && typeof value.streamThinkingBeforeCommit !== "boolean") {
-		throw new Error(`invalid mapping for "${role}": streamThinkingBeforeCommit must be a boolean`);
-	}
 	return {
-		...(value.streamThinkingBeforeCommit === undefined
-			? {}
-			: { streamThinkingBeforeCommit: value.streamThinkingBeforeCommit as boolean }),
+		...parseFlag(role, value, "streamThinkingBeforeCommit"),
+		...parseFlag(role, value, "retryAfterCommit"),
 		timeouts: parseTimeouts(role, value.timeouts),
 		cooldown: parseCooldown(role, value.cooldown),
 	};
+}
+
+function parseFlag<Key extends "streamThinkingBeforeCommit" | "retryAfterCommit">(
+	role: string,
+	value: Record<string, unknown>,
+	key: Key,
+): Partial<Record<Key, boolean>> {
+	const flag = value[key];
+	if (flag === undefined) return {};
+	if (typeof flag !== "boolean") throw new Error(`invalid mapping for "${role}": ${key} must be a boolean`);
+	return { [key]: flag } as Partial<Record<Key, boolean>>;
 }
 
 function parseCooldown(role: string, value: unknown): Partial<CooldownPolicy> | undefined {
