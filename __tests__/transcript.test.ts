@@ -8,6 +8,7 @@ import {
 	registerTranscriptRenderers,
 	createAliasTargetsEntry,
 	formatAliasTargetsEntry,
+	formatRetryEntry,
 	formatPolicyWarning,
 	formatSettingWarning,
 	POLICY_WARNING_ENTRY,
@@ -109,4 +110,15 @@ test("logs append failures without interrupting policy fallback", () => {
 	);
 
 	assert.deepEqual(events, ["append-entry-error"]);
+});
+
+test("renders the retry indicator with its role and target", () => {
+	const theme = { fg: (_c: string, text: string) => text, bg: (_c: string, text: string) => text };
+	assert.equal(formatRetryEntry({ role: "coder", target: "provider/fallback" }), 'alias "coder": retrying the request on provider/fallback');
+	assert.equal(formatRetryEntry({}), 'alias "unknown": retrying the request on the next target');
+	const renderers = new Map<string, any>();
+	registerTranscriptRenderers({ registerEntryRenderer(type: string, renderer: any) { renderers.set(type, renderer); } } as never);
+	const line = renderers.get("model-alias-retry")({ data: { role: "coder", target: "provider/fallback" } }, { expanded: false }, theme);
+	assert.match(line.render(120).join(""), /retrying the request on provider\/fallback/);
+	renderers.get("model-alias-retry")({ data: undefined }, { expanded: false }, theme);
 });

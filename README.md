@@ -81,8 +81,9 @@ target. This does not reclassify prose as thinking or combine thinking with text
 way. When enabled, a target that fails after its text or tool output is visible,
 for example a provider policy block in mid-stream, enters cooldown while another
 target remains, and the failure stays in the transcript unchanged. After the run
-settles, the extension sends `try again` as a new user turn, as a user would; the
-cooldown routes that request to the next target. Pi leaves failed responses out
+settles, the extension retries the request with a hidden custom message, so the
+transcript shows a `retrying the request on <target>` indicator instead of a
+prompt the user did not type; the cooldown routes that request to the next target. Pi leaves failed responses out
 of model context, so no model receives the failed partial output. The retry is
 skipped when the user types first, a later response succeeds, the run was
 aborted, or the session has no UI. A failure on the last target sends no retry.

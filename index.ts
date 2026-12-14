@@ -19,6 +19,7 @@ import {
 	appendLatencyReportEntry,
 	appendPolicyWarningEntry,
 	appendResetEntry,
+	appendRetryEntry,
 	appendSettingWarningEntry,
 	createAliasTargetsEntry,
 	formatConfigWarning,
@@ -32,8 +33,9 @@ export { renderStatusTick, startSession } from "./src/status/session-status.ts";
 export type { AliasSessionContext, RenderStatusTickOptions } from "./src/status/session-status.ts";
 
 const PROVIDER_ID = "alias";
-/** Sent as a new user turn after a retryAfterCommit failure, as a user would. */
+/** Hidden prompt that retries the request after a retryAfterCommit failure. */
 export const RETRY_PROMPT = "try again";
+export const RETRY_MESSAGE_TYPE = "model-alias-retry";
 const DEBUG_LOG = createDebugLog();
 const TARGET_COOLDOWNS = createSharedCooldownRegistry({ debugLog: DEBUG_LOG });
 
@@ -60,7 +62,7 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 	const { aliases } = aliasConfig;
 	let pendingConfigWarnings = [...aliasConfig.warnings];
 	let pendingSettingWarnings = [...aliasConfig.settingWarnings];
-	let retryPending = false;
+	let retryPending: { role: string; nextTarget: string } | undefined;
 	debugLog.log("extension-load", { mapPath: MAP_PATH, aliases: [...aliases.keys()] });
 	if (aliases.size === 0) return;
 
@@ -137,7 +139,7 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 		},
 		onFailover(data) {
 			if (data.nextTarget) session.activeTargets.set(data.role, data.nextTarget);
-			if (data.retryAfterCommit && data.nextTarget) retryPending = true;
+			if (data.retryAfterCommit && data.nextTarget) retryPending = { role: data.role, nextTarget: data.nextTarget };
 			reportFailover(data, session, debugLog);
 			appendFailoverEntry(pi, data, debugLog);
 			publishStatus();
@@ -191,25 +193,27 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 	});
 
 	pi.on("session_shutdown", () => {
-		retryPending = false;
+		retryPending = undefined;
 		stopStatusRefresh();
 	});
 
 	// Pi drops errored responses from model context, so the retry resends the
 	// same request; the failed target's cooldown routes it to the next target.
 	pi.on("input", () => {
-		retryPending = false;
+		retryPending = undefined;
 	});
 	pi.on("message_end", (event) => {
 		const message = event.message as { role?: string; stopReason?: string };
-		if (message.role === "assistant" && message.stopReason !== "error") retryPending = false;
+		if (message.role === "assistant" && message.stopReason !== "error") retryPending = undefined;
 	});
 	pi.on("agent_settled", (event, ctx) => {
 		const retry = retryPending;
-		retryPending = false;
+		retryPending = undefined;
 		if (!retry || !ctx.hasUI || (event as { aborted?: boolean }).aborted) return;
 		debugLog.log("retry-after-commit", { prompt: RETRY_PROMPT });
-		pi.sendUserMessage(RETRY_PROMPT);
+		// display:false keeps the nudge out of the transcript; the retry entry reports it.
+		pi.sendMessage({ customType: RETRY_MESSAGE_TYPE, content: RETRY_PROMPT, display: false }, { triggerTurn: true });
+		appendRetryEntry(pi, { role: retry.role, target: retry.nextTarget }, debugLog);
 	});
 
 	pi.on("model_select", (event, ctx) => {
