@@ -27,7 +27,8 @@ export interface CooldownPolicy {
 /** Fully resolved policy: built-in defaults, then `$defaults`, then alias overrides. */
 export interface AliasPolicy {
 	streamThinkingBeforeCommit?: boolean;
-	retryAfterCommit?: boolean;
+	/** Retries after a committed failure per user input; unset or 0 disables. */
+	maxRetriesAfterCommit?: number;
 	timeouts?: AttemptTimeouts;
 	cooldown: CooldownPolicy;
 }
@@ -35,7 +36,7 @@ export interface AliasPolicy {
 /** Partial policy as written in `$defaults` or an object-form alias entry. */
 export interface AliasPolicyInput {
 	streamThinkingBeforeCommit?: boolean;
-	retryAfterCommit?: boolean;
+	maxRetriesAfterCommit?: number;
 	timeouts?: AttemptTimeouts;
 	cooldown?: Partial<CooldownPolicy>;
 }
@@ -65,8 +66,8 @@ export interface FailoverEntryData extends Partial<ProviderResponseMetadata> {
 	failedTarget: string;
 	nextTarget?: string;
 	reason: string;
-	/** The failure followed visible output; the request is retried as a new turn. */
-	retryAfterCommit?: boolean;
+	/** The failure followed visible output; up to this many retries run as new turns. */
+	maxRetriesAfterCommit?: number;
 	cooldownMs: number;
 	failCount: number;
 	timestamp: number;
@@ -132,7 +133,7 @@ export interface FallbackOptions<Event extends StreamEventLike> {
 		reason: string,
 		nextTarget: string | undefined,
 		cooldown: CooldownUpdate,
-		retryAfterCommit?: boolean,
+		maxRetriesAfterCommit?: number,
 	): void;
 	snapshot?(event: Event): Event;
 	onAttemptAbandoned?(): void | Promise<void>;

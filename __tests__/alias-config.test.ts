@@ -27,18 +27,23 @@ test("streamThinkingBeforeCommit rejects non-boolean defaults and alias policies
 	}
 });
 
-test("retryAfterCommit inherits defaults, permits per-alias overrides, and rejects non-booleans", () => {
+test("maxRetriesAfterCommit inherits defaults, permits per-alias overrides, and rejects invalid counts", () => {
 	const config = parseAliasConfig({
-		$defaults: { retryAfterCommit: true },
-		inherited: "provider/model", disabled: { targets: "provider/model", retryAfterCommit: false },
+		$defaults: { maxRetriesAfterCommit: 3 },
+		inherited: "provider/model",
+		lower: { targets: "provider/model", maxRetriesAfterCommit: 1 },
+		disabled: { targets: "provider/model", maxRetriesAfterCommit: 0 },
 	});
-	assert.equal(config.policyFor("inherited").retryAfterCommit, true);
-	assert.equal(config.policyFor("disabled").retryAfterCommit, false);
-	assert.equal(parseAliasConfig({ coder: "provider/model" }).policyFor("coder").retryAfterCommit, undefined);
-	for (const value of [null, 0, "true", {}]) {
-		assert.throws(() => parseAliasConfig({ $defaults: { retryAfterCommit: value }, coder: "provider/model" }), /retryAfterCommit must be a boolean/);
-		assert.throws(() => parseAliasConfig({ coder: { targets: "provider/model", retryAfterCommit: value } }), /retryAfterCommit must be a boolean/);
+	assert.equal(config.policyFor("inherited").maxRetriesAfterCommit, 3);
+	assert.equal(config.policyFor("lower").maxRetriesAfterCommit, 1);
+	assert.equal(config.policyFor("disabled").maxRetriesAfterCommit, 0);
+	assert.equal(parseAliasConfig({ coder: "provider/model" }).policyFor("coder").maxRetriesAfterCommit, undefined);
+	for (const value of [null, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "3", true, {}]) {
+		const pattern = /maxRetriesAfterCommit must be a non-negative integer/;
+		assert.throws(() => parseAliasConfig({ $defaults: { maxRetriesAfterCommit: value }, coder: "provider/model" }), pattern);
+		assert.throws(() => parseAliasConfig({ coder: { targets: "provider/model", maxRetriesAfterCommit: value } }), pattern);
 	}
+	assert.throws(() => parseAliasConfig({ $defaults: { retryAfterCommit: true }, coder: "provider/model" }), /invalid mapping for "\$defaults"/);
 });
 
 const PATH = "/fake/model-alias.json";

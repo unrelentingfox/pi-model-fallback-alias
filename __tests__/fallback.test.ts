@@ -840,24 +840,24 @@ test("does not restart after non-thinking output was forwarded", async () => {
 	assert.deepEqual(forwarded.map((event) => event.type), ["start", "text_start"]);
 });
 
-test("retryAfterCommit cools a target that fails after commit and still forwards the failure", async () => {
+test("maxRetriesAfterCommit cools a target that fails after commit and still forwards the failure", async () => {
 	for (const failure of ["error", "throw", "end"] as const) {
 		const cooldowns = createCooldownRegistry(() => 0);
 		const opened: string[] = [];
 		const forwarded: FakeEvent[] = [];
-		const warnings: { failedTarget: string; reason: string; nextTarget?: string; retryAfterCommit?: boolean }[] = [];
+		const warnings: { failedTarget: string; reason: string; nextTarget?: string; maxRetriesAfterCommit?: number }[] = [];
 		const run = runFallbackChain<FakeEvent>({
 			role: "role",
 			targets: ["blocked/model", "next/model"],
 			cooldowns,
-			policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, retryAfterCommit: true },
+			policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, maxRetriesAfterCommit: 3 },
 			open: async (target) => {
 				opened.push(target);
 				return committedThen(failure);
 			},
 			forward: (event) => { forwarded.push(event); },
-			warn: (failedTarget, reason, nextTarget, _cooldown, retryAfterCommit) => {
-				warnings.push({ failedTarget, reason, ...(nextTarget ? { nextTarget } : {}), ...(retryAfterCommit ? { retryAfterCommit } : {}) });
+			warn: (failedTarget, reason, nextTarget, _cooldown, maxRetriesAfterCommit) => {
+				warnings.push({ failedTarget, reason, ...(nextTarget ? { nextTarget } : {}), ...(maxRetriesAfterCommit ? { maxRetriesAfterCommit } : {}) });
 			},
 		});
 		if (failure === "error") await run;
@@ -869,22 +869,22 @@ test("retryAfterCommit cools a target that fails after commit and still forwards
 			failedTarget: "blocked/model",
 			reason: failure === "error" ? "blocked by policy" : failure === "throw" ? "stream broke" : "stream ended without a terminal event",
 			nextTarget: "next/model",
-			retryAfterCommit: true,
+			maxRetriesAfterCommit: 3,
 		}], failure);
 		assert.ok(cooldowns.isActive("blocked/model"), `${failure} cools the failed target`);
 	}
 });
 
-test("retryAfterCommit does not arm a retry on the last target or after an abort", async () => {
+test("maxRetriesAfterCommit does not arm a retry on the last target, after an abort, or at 0", async () => {
 	const warned: string[] = [];
 	await runFallbackChain<FakeEvent>({
 		role: "role",
 		targets: ["first/model", "last/model"],
 		cooldowns: createCooldownRegistry(() => 0),
-		policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, retryAfterCommit: true },
+		policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, maxRetriesAfterCommit: 3 },
 		open: async (target) => target === "first/model" ? throwBeforeEvent("down") : committedThen("error"),
 		forward: () => undefined,
-		warn: (failedTarget, _reason, _next, _cooldown, retryAfterCommit) => { warned.push(`${failedTarget}:${retryAfterCommit === true}`); },
+		warn: (failedTarget, _reason, _next, _cooldown, maxRetriesAfterCommit) => { warned.push(`${failedTarget}:${maxRetriesAfterCommit !== undefined}`); },
 	});
 	assert.deepEqual(warned, ["first/model:false"]);
 
@@ -894,7 +894,7 @@ test("retryAfterCommit does not arm a retry on the last target or after an abort
 		runFallbackChain<FakeEvent>({
 			role: "role",
 			targets: ["first/model", "unused/model"],
-			policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, retryAfterCommit: true },
+			policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, maxRetriesAfterCommit: 3 },
 			open: async () => (async function* () {
 				yield { type: "text_start" } as FakeEvent;
 				throw abortError;

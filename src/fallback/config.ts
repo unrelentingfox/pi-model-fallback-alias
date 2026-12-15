@@ -12,7 +12,7 @@ import type {
 
 export const BUILT_IN_POLICY: AliasPolicy = { cooldown: BUILT_IN_COOLDOWN_POLICY };
 
-const POLICY_KEYS = ["timeouts", "cooldown", "streamThinkingBeforeCommit", "retryAfterCommit"] as const;
+const POLICY_KEYS = ["timeouts", "cooldown", "streamThinkingBeforeCommit", "maxRetriesAfterCommit"] as const;
 
 export function parseAliasConfig(value: unknown): AliasConfig {
 	if (!isRecord(value)) throw new Error("expected a JSON object");
@@ -50,10 +50,10 @@ function resolvePolicy(role: string, base: AliasPolicy, overrides: AliasPolicyIn
 		cooldown.baseMs = cooldown.capMs;
 	}
 	const streamThinkingBeforeCommit = overrides.streamThinkingBeforeCommit ?? base.streamThinkingBeforeCommit;
-	const retryAfterCommit = overrides.retryAfterCommit ?? base.retryAfterCommit;
+	const maxRetriesAfterCommit = overrides.maxRetriesAfterCommit ?? base.maxRetriesAfterCommit;
 	return {
 		...(streamThinkingBeforeCommit === undefined ? {} : { streamThinkingBeforeCommit }),
-		...(retryAfterCommit === undefined ? {} : { retryAfterCommit }),
+		...(maxRetriesAfterCommit === undefined ? {} : { maxRetriesAfterCommit }),
 		...(timeouts ? { timeouts } : {}),
 		cooldown,
 	};
@@ -125,22 +125,27 @@ function parseRoleConfig(role: string, value: unknown): { targets: readonly stri
 
 function parsePolicyFields(role: string, value: Record<string, unknown>): AliasPolicyInput {
 	return {
-		...parseFlag(role, value, "streamThinkingBeforeCommit"),
-		...parseFlag(role, value, "retryAfterCommit"),
+		...parseStreamThinking(role, value.streamThinkingBeforeCommit),
+		...parseMaxRetries(role, value.maxRetriesAfterCommit),
 		timeouts: parseTimeouts(role, value.timeouts),
 		cooldown: parseCooldown(role, value.cooldown),
 	};
 }
 
-function parseFlag<Key extends "streamThinkingBeforeCommit" | "retryAfterCommit">(
-	role: string,
-	value: Record<string, unknown>,
-	key: Key,
-): Partial<Record<Key, boolean>> {
-	const flag = value[key];
-	if (flag === undefined) return {};
-	if (typeof flag !== "boolean") throw new Error(`invalid mapping for "${role}": ${key} must be a boolean`);
-	return { [key]: flag } as Partial<Record<Key, boolean>>;
+function parseStreamThinking(role: string, value: unknown): Pick<AliasPolicyInput, "streamThinkingBeforeCommit"> {
+	if (value === undefined) return {};
+	if (typeof value !== "boolean") {
+		throw new Error(`invalid mapping for "${role}": streamThinkingBeforeCommit must be a boolean`);
+	}
+	return { streamThinkingBeforeCommit: value };
+}
+
+function parseMaxRetries(role: string, value: unknown): Pick<AliasPolicyInput, "maxRetriesAfterCommit"> {
+	if (value === undefined) return {};
+	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+		throw new Error(`invalid mapping for "${role}": maxRetriesAfterCommit must be a non-negative integer`);
+	}
+	return { maxRetriesAfterCommit: value };
 }
 
 function parseCooldown(role: string, value: unknown): Partial<CooldownPolicy> | undefined {

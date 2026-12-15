@@ -162,10 +162,10 @@ function warnCooldown<Event extends StreamEventLike>(
 	reason: string,
 	nextTarget: string | undefined,
 	cooldowns: CooldownRegistry,
-	retryAfterCommit = false,
+	maxRetriesAfterCommit?: number,
 ): void {
 	const cooldown = cooldowns.recordFailure(target, cooldownOf(options));
-	if (retryAfterCommit) options.warn(target, reason, nextTarget, cooldown, true);
+	if (maxRetriesAfterCommit) options.warn(target, reason, nextTarget, cooldown, maxRetriesAfterCommit);
 	else options.warn(target, reason, nextTarget, cooldown);
 }
 
@@ -190,8 +190,9 @@ async function attemptTarget<Event extends StreamEventLike>(
 	const buffered: Event[] = [];
 	const timeouts = hasNextTarget ? options.policy?.timeouts : undefined;
 	// The failed response stays visible; the next turn retries on the next target.
+	const maxRetries = options.policy?.maxRetriesAfterCommit;
 	const recordCommittedFailure = (reason: string) => {
-		if (hasNextTarget && options.policy?.retryAfterCommit) warnCooldown(options, target, reason, nextTarget, cooldowns, true);
+		if (hasNextTarget && maxRetries) warnCooldown(options, target, reason, nextTarget, cooldowns, maxRetries);
 	};
 	const controller = timeouts ? new AbortController() : undefined;
 	const watchdog = timeouts ? createWatchdog(timeouts, options.timers ?? DEFAULT_TIMERS, () => controller!.abort()) : undefined;

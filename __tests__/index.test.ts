@@ -393,12 +393,12 @@ async function retryHarness(policy: Record<string, unknown>, hasUI = true) {
 	return { copy, sent, entries, settle };
 }
 
-test("retryAfterCommit keeps the committed failure and sends one retry turn after settling", async () => {
-	const { copy, sent, entries, settle } = await retryHarness({ retryAfterCommit: true });
+test("maxRetriesAfterCommit keeps the committed failure and sends one retry turn after settling", async () => {
+	const { copy, sent, entries, settle } = await retryHarness({ maxRetriesAfterCommit: 3 });
 	const events = await collectProvider(copy, "coder");
 	assert.equal(events.at(-1)?.type, "error", "the failed response stays visible");
-	const failover = entries.find((entry) => entry.type === "model-alias-failover")?.data as { retryAfterCommit?: boolean; nextTarget?: string };
-	assert.equal(failover?.retryAfterCommit, true);
+	const failover = entries.find((entry) => entry.type === "model-alias-failover")?.data as { maxRetriesAfterCommit?: number; nextTarget?: string };
+	assert.equal(failover?.maxRetriesAfterCommit, 3);
 	assert.equal(failover?.nextTarget, "provider/fallback");
 	await copy.listeners.get("message_end")?.({ message: { role: "assistant", stopReason: "error" } } as never, {} as never);
 	await settle();
@@ -411,35 +411,51 @@ test("retryAfterCommit keeps the committed failure and sends one retry turn afte
 	assert.equal(sent.length, 1, "one failure sends one retry");
 });
 
-test("retryAfterCommit skips the retry after user input, a recovered response, an abort, or without a UI", async () => {
+test("maxRetriesAfterCommit skips the retry after user input, a recovered response, an abort, or without a UI", async () => {
 	const cancel = [
 		(copy: ReturnType<typeof harness>) => copy.listeners.get("input")?.({} as never, {} as never),
 		(copy: ReturnType<typeof harness>) => copy.listeners.get("message_end")?.({ message: { role: "assistant", stopReason: "stop" } } as never, {} as never),
 		(copy: ReturnType<typeof harness>) => copy.listeners.get("session_shutdown")?.({} as never, {} as never),
 	];
 	for (const cancelRetry of cancel) {
-		const { copy, sent, entries, settle } = await retryHarness({ retryAfterCommit: true });
+		const { copy, sent, entries, settle } = await retryHarness({ maxRetriesAfterCommit: 3 });
 		await collectProvider(copy, "coder");
 		await cancelRetry(copy);
 		await settle();
 		assert.deepEqual(sent, []);
 		assert.equal(entries.some((entry) => entry.type === "model-alias-retry"), false);
 	}
-	const aborted = await retryHarness({ retryAfterCommit: true });
+	const aborted = await retryHarness({ maxRetriesAfterCommit: 3 });
 	await collectProvider(aborted.copy, "coder");
 	await aborted.settle(true);
 	assert.deepEqual(aborted.sent, []);
-	const headless = await retryHarness({ retryAfterCommit: true }, false);
+	const headless = await retryHarness({ maxRetriesAfterCommit: 3 }, false);
 	await collectProvider(headless.copy, "coder");
 	await headless.settle();
 	assert.deepEqual(headless.sent, []);
 });
 
-test("without retryAfterCommit a committed failure records no failover and sends no retry", async () => {
-	const { copy, sent, entries, settle } = await retryHarness({});
-	const events = await collectProvider(copy, "coder");
-	assert.equal(events.at(-1)?.type, "error");
-	assert.equal(entries.some((entry) => entry.type === "model-alias-failover" || entry.type === "model-alias-retry"), false);
-	await settle();
-	assert.deepEqual(sent, []);
+test("maxRetriesAfterCommit stops after the limit and resets on new user input", async () => {
+	const { copy, sent, settle } = await retryHarness({ maxRetriesAfterCommit: 2 });
+	const failAndSettle = async () => {
+		await collectProvider(copy, "coder");
+		await copy.listeners.get("message_end")?.({ message: { role: "assistant", stopReason: "error" } } as never, {} as never);
+		await settle();
+	};
+	for (let turn = 0; turn < 4; turn++) await failAndSettle();
+	assert.equal(sent.length, 2, "repeated committed failures send at most maxRetriesAfterCommit retries");
+	await copy.listeners.get("input")?.({ type: "input", text: "again", source: "interactive" } as never, {} as never);
+	await failAndSettle();
+	assert.equal(sent.length, 3, "new user input resets the retry count");
 });
+
+for (const policy of [{}, { maxRetriesAfterCommit: 0 }]) {
+	test(`${JSON.stringify(policy)} records no failover and sends no retry after a committed failure`, async () => {
+		const { copy, sent, entries, settle } = await retryHarness(policy);
+		const events = await collectProvider(copy, "coder");
+		assert.equal(events.at(-1)?.type, "error");
+		assert.equal(entries.some((entry) => entry.type === "model-alias-failover" || entry.type === "model-alias-retry"), false);
+		await settle();
+		assert.deepEqual(sent, []);
+	});
+}
