@@ -27,6 +27,25 @@ test("streamThinkingBeforeCommit rejects non-boolean defaults and alias policies
 	}
 });
 
+test("maxRetriesAfterCommit inherits defaults, permits per-alias overrides, and rejects invalid counts", () => {
+	const config = parseAliasConfig({
+		$defaults: { maxRetriesAfterCommit: 3 },
+		inherited: "provider/model",
+		lower: { targets: "provider/model", maxRetriesAfterCommit: 1 },
+		disabled: { targets: "provider/model", maxRetriesAfterCommit: 0 },
+	});
+	assert.equal(config.policyFor("inherited").maxRetriesAfterCommit, 3);
+	assert.equal(config.policyFor("lower").maxRetriesAfterCommit, 1);
+	assert.equal(config.policyFor("disabled").maxRetriesAfterCommit, 0);
+	assert.equal(parseAliasConfig({ coder: "provider/model" }).policyFor("coder").maxRetriesAfterCommit, undefined);
+	for (const value of [null, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "3", true, {}]) {
+		const pattern = /maxRetriesAfterCommit must be a non-negative integer/;
+		assert.throws(() => parseAliasConfig({ $defaults: { maxRetriesAfterCommit: value }, coder: "provider/model" }), pattern);
+		assert.throws(() => parseAliasConfig({ coder: { targets: "provider/model", maxRetriesAfterCommit: value } }), pattern);
+	}
+	assert.throws(() => parseAliasConfig({ $defaults: { retryAfterCommit: true }, coder: "provider/model" }), /invalid mapping for "\$defaults"/);
+});
+
 const PATH = "/fake/model-alias.json";
 
 function configText(resetSuccesses: number, targets: readonly string[] = ["provider/first"]): string {

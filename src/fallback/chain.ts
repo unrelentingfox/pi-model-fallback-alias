@@ -73,7 +73,7 @@ export async function runFallbackChain<Event extends StreamEventLike>(options: F
 	for (let index = 0; index < attempts.length; index++) {
 		const attempt = attempts[index]!;
 		const nextTarget = attempts[index + 1]?.target;
-		const outcome = await attemptTarget(options, attempt.target, cooldowns, nextTarget !== undefined);
+		const outcome = await attemptTarget(options, attempt.target, cooldowns, nextTarget);
 		if (outcome.kind === "complete" || outcome.kind === "committed-failure") return;
 		if (outcome.kind === "unsafe-throw") throw outcome.error;
 
@@ -162,8 +162,11 @@ function warnCooldown<Event extends StreamEventLike>(
 	reason: string,
 	nextTarget: string | undefined,
 	cooldowns: CooldownRegistry,
+	maxRetriesAfterCommit?: number,
 ): void {
-	options.warn(target, reason, nextTarget, cooldowns.recordFailure(target, cooldownOf(options)));
+	const cooldown = cooldowns.recordFailure(target, cooldownOf(options));
+	if (maxRetriesAfterCommit) options.warn(target, reason, nextTarget, cooldown, maxRetriesAfterCommit);
+	else options.warn(target, reason, nextTarget, cooldown);
 }
 
 function cooldownOf<Event extends StreamEventLike>(options: FallbackOptions<Event>): CooldownPolicy {
@@ -178,13 +181,19 @@ async function attemptTarget<Event extends StreamEventLike>(
 	options: FallbackOptions<Event>,
 	target: string,
 	cooldowns: CooldownRegistry,
-	hasNextTarget: boolean,
+	nextTarget: string | undefined,
 ): Promise<AttemptOutcome> {
+	const hasNextTarget = nextTarget !== undefined;
 	let committed = false;
 	let outcome: AttemptLatencyOutcome = "unsafe-throw";
 	const latency = createLatencySampler(options, target);
 	const buffered: Event[] = [];
 	const timeouts = hasNextTarget ? options.policy?.timeouts : undefined;
+	// The failed response stays visible; the next turn retries on the next target.
+	const maxRetries = options.policy?.maxRetriesAfterCommit;
+	const recordCommittedFailure = (reason: string) => {
+		if (hasNextTarget && maxRetries) warnCooldown(options, target, reason, nextTarget, cooldowns, maxRetries);
+	};
 	const controller = timeouts ? new AbortController() : undefined;
 	const watchdog = timeouts ? createWatchdog(timeouts, options.timers ?? DEFAULT_TIMERS, () => controller!.abort()) : undefined;
 	try {
@@ -222,6 +231,7 @@ async function attemptTarget<Event extends StreamEventLike>(
 				watchdog?.disarm();
 				if (committed) {
 					cooldowns.resetSuccesses(target);
+					recordCommittedFailure(failureEventReason(event));
 					await options.forward(event);
 					outcome = "committed-failure";
 					return { kind: "committed-failure" };
@@ -245,6 +255,7 @@ async function attemptTarget<Event extends StreamEventLike>(
 		watchdog?.disarm();
 		if (options.signal?.aborted) throw new Error("stream aborted");
 		const reason = "stream ended without a terminal event";
+		if (committed) recordCommittedFailure(reason);
 		outcome = committed ? "unsafe-throw" : "retryable-failure";
 		return committed ? { kind: "unsafe-throw", error: new Error(reason) } : { kind: "retryable-failure", reason };
 	} catch (error) {
@@ -256,7 +267,10 @@ async function attemptTarget<Event extends StreamEventLike>(
 			return { kind: "retryable-failure", reason };
 		}
 		if (committed || failureStopReason(error, options.signal) === "aborted") {
-			if (committed && failureStopReason(error, options.signal) !== "aborted") cooldowns.resetSuccesses(target);
+			if (committed && failureStopReason(error, options.signal) !== "aborted") {
+				cooldowns.resetSuccesses(target);
+				recordCommittedFailure(describeFailure(error));
+			}
 			outcome = "unsafe-throw";
 			return { kind: "unsafe-throw", error };
 		}

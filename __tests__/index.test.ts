@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Model, Provider } from "@earendil-works/pi-ai";
-import { installPiModelAlias } from "../index.ts";
+import { installPiModelAlias, RETRY_MESSAGE_TYPE, RETRY_PROMPT } from "../index.ts";
 import { aliasSessionSlot } from "../src/session-slot.ts";
 import { parseAliasConfig } from "../src/fallback/index.ts";
 import { aliasModel } from "../src/alias/alias-model.ts";
@@ -350,3 +350,112 @@ test("a later headless bound copy does not replace an interactive copy's registr
 	assert.deepEqual(calls, ["interactive", "headless", "interactive"]);
 	assert.strictEqual(slot.registry, interactiveRegistry);
 });
+
+function committedFailureRegistry() {
+	const registry = failoverRegistry();
+	const provider = {
+		async *streamSimple(model: Model<"test">) {
+			if (model.id !== "primary") {
+				yield doneEvent();
+				return;
+			}
+			const partial = errorEvent().error;
+			yield { type: "start", partial };
+			yield { type: "text_start", contentIndex: 0, partial };
+			yield errorEvent();
+		},
+	};
+	return { ...registry, getProvider: () => provider };
+}
+
+async function retryHarness(policy: Record<string, unknown>, hasUI = true) {
+	const copy = harness();
+	const sent: Array<{ message: { customType: string; content: string; display: boolean }; options?: { triggerTurn?: boolean } }> = [];
+	const entries: Array<{ type: string; data: unknown }> = [];
+	Object.assign(copy.pi, {
+		sendMessage(message: { customType: string; content: string; display: boolean }, options?: { triggerTurn?: boolean }) { sent.push({ message, options }); },
+		sendUserMessage() { assert.fail("the retry must not post a visible user message"); },
+		appendEntry(type: string, data: unknown) { entries.push({ type, data }); },
+	});
+	installPiModelAlias(copy.pi as never, {
+		aliasConfig: parseAliasConfig({ $defaults: policy, coder: ["provider/primary", "provider/fallback"] }),
+		debugLog: { log() {} },
+		cooldowns: cooldowns(),
+		sessionSlot: { registry: undefined, hasUI: false },
+	});
+	await copy.listeners.get("session_start")?.({} as never, {
+		model: { id: "coder", provider: "alias" },
+		modelRegistry: committedFailureRegistry(),
+		hasUI,
+		...(hasUI ? { ui: uiStub() } : {}),
+	} as never);
+	const settle = (aborted = false) => copy.listeners.get("agent_settled")?.({ type: "agent_settled", aborted } as never, { hasUI } as never);
+	return { copy, sent, entries, settle };
+}
+
+test("maxRetriesAfterCommit keeps the committed failure and sends one retry turn after settling", async () => {
+	const { copy, sent, entries, settle } = await retryHarness({ maxRetriesAfterCommit: 3 });
+	const events = await collectProvider(copy, "coder");
+	assert.equal(events.at(-1)?.type, "error", "the failed response stays visible");
+	const failover = entries.find((entry) => entry.type === "model-alias-failover")?.data as { maxRetriesAfterCommit?: number; nextTarget?: string };
+	assert.equal(failover?.maxRetriesAfterCommit, 3);
+	assert.equal(failover?.nextTarget, "provider/fallback");
+	await copy.listeners.get("message_end")?.({ message: { role: "assistant", stopReason: "error" } } as never, {} as never);
+	await settle();
+	assert.deepEqual(sent.map(({ message, options }) => [message.customType, message.content, message.display, options?.triggerTurn]), [
+		[RETRY_MESSAGE_TYPE, RETRY_PROMPT, false, true],
+	], "the nudge is hidden from the transcript and starts a turn");
+	const retry = entries.find((entry) => entry.type === "model-alias-retry")?.data;
+	assert.deepEqual(retry, { role: "coder", target: "provider/fallback" }, "an indicator entry reports the retry");
+	await settle();
+	assert.equal(sent.length, 1, "one failure sends one retry");
+});
+
+test("maxRetriesAfterCommit skips the retry after user input, a recovered response, an abort, or without a UI", async () => {
+	const cancel = [
+		(copy: ReturnType<typeof harness>) => copy.listeners.get("input")?.({} as never, {} as never),
+		(copy: ReturnType<typeof harness>) => copy.listeners.get("message_end")?.({ message: { role: "assistant", stopReason: "stop" } } as never, {} as never),
+		(copy: ReturnType<typeof harness>) => copy.listeners.get("session_shutdown")?.({} as never, {} as never),
+	];
+	for (const cancelRetry of cancel) {
+		const { copy, sent, entries, settle } = await retryHarness({ maxRetriesAfterCommit: 3 });
+		await collectProvider(copy, "coder");
+		await cancelRetry(copy);
+		await settle();
+		assert.deepEqual(sent, []);
+		assert.equal(entries.some((entry) => entry.type === "model-alias-retry"), false);
+	}
+	const aborted = await retryHarness({ maxRetriesAfterCommit: 3 });
+	await collectProvider(aborted.copy, "coder");
+	await aborted.settle(true);
+	assert.deepEqual(aborted.sent, []);
+	const headless = await retryHarness({ maxRetriesAfterCommit: 3 }, false);
+	await collectProvider(headless.copy, "coder");
+	await headless.settle();
+	assert.deepEqual(headless.sent, []);
+});
+
+test("maxRetriesAfterCommit stops after the limit and resets on new user input", async () => {
+	const { copy, sent, settle } = await retryHarness({ maxRetriesAfterCommit: 2 });
+	const failAndSettle = async () => {
+		await collectProvider(copy, "coder");
+		await copy.listeners.get("message_end")?.({ message: { role: "assistant", stopReason: "error" } } as never, {} as never);
+		await settle();
+	};
+	for (let turn = 0; turn < 4; turn++) await failAndSettle();
+	assert.equal(sent.length, 2, "repeated committed failures send at most maxRetriesAfterCommit retries");
+	await copy.listeners.get("input")?.({ type: "input", text: "again", source: "interactive" } as never, {} as never);
+	await failAndSettle();
+	assert.equal(sent.length, 3, "new user input resets the retry count");
+});
+
+for (const policy of [{}, { maxRetriesAfterCommit: 0 }]) {
+	test(`${JSON.stringify(policy)} records no failover and sends no retry after a committed failure`, async () => {
+		const { copy, sent, entries, settle } = await retryHarness(policy);
+		const events = await collectProvider(copy, "coder");
+		assert.equal(events.at(-1)?.type, "error");
+		assert.equal(entries.some((entry) => entry.type === "model-alias-failover" || entry.type === "model-alias-retry"), false);
+		await settle();
+		assert.deepEqual(sent, []);
+	});
+}

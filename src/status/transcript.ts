@@ -15,6 +15,7 @@ import { finiteNumber, formatDuration, formatFailoverWarning } from "./status.ts
 
 export const FAILOVER_ENTRY = "model-alias-failover";
 export const RESET_ENTRY = "model-alias-reset";
+export const RETRY_ENTRY = "model-alias-retry";
 export const LATENCY_REPORT_ENTRY = "model-alias-latency-report";
 export const ALIAS_TARGETS_ENTRY = "model-alias-targets";
 export const CONFIG_WARNING_ENTRY = "model-alias-config-warning";
@@ -86,6 +87,19 @@ export function appendFailoverEntry(pi: ExtensionAPI, data: FailoverEntryData, d
 	}
 }
 
+export interface RetryEntryData {
+	role: string;
+	target: string;
+}
+
+export function formatRetryEntry(data: Partial<RetryEntryData>): string {
+	return `alias "${data.role ?? "unknown"}": retrying the request on ${data.target ?? "the next target"}`;
+}
+
+export function appendRetryEntry(pi: ExtensionAPI, data: RetryEntryData, debugLog: DebugLog): void {
+	appendWarningEntry(pi, RETRY_ENTRY, data, debugLog);
+}
+
 export function appendResetEntry(pi: ExtensionAPI, clearedCount: number): void {
 	pi.appendEntry(RESET_ENTRY, { clearedCount });
 }
@@ -115,6 +129,9 @@ export function registerTranscriptRenderers(pi: ExtensionAPI): void {
 			? formatPolicyWarning({ role: data.role, reason: data.reason ?? "unknown reason" })
 			: "Missing alias policy warning details";
 		return warningBox(theme, summary);
+	});
+	pi.registerEntryRenderer<Partial<RetryEntryData>>(RETRY_ENTRY, (entry, _opts, theme) => {
+		return new Text(`${theme.fg("warning", "[model-alias]")} ${theme.fg("dim", formatRetryEntry(entry.data ?? {}))}`, 0, 0);
 	});
 	pi.registerEntryRenderer<{ clearedCount?: number }>(RESET_ENTRY, (entry, _opts, theme) => {
 		const clearedCount = finiteNumber(entry.data?.clearedCount);

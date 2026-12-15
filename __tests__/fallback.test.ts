@@ -840,6 +840,72 @@ test("does not restart after non-thinking output was forwarded", async () => {
 	assert.deepEqual(forwarded.map((event) => event.type), ["start", "text_start"]);
 });
 
+test("maxRetriesAfterCommit cools a target that fails after commit and still forwards the failure", async () => {
+	for (const failure of ["error", "throw", "end"] as const) {
+		const cooldowns = createCooldownRegistry(() => 0);
+		const opened: string[] = [];
+		const forwarded: FakeEvent[] = [];
+		const warnings: { failedTarget: string; reason: string; nextTarget?: string; maxRetriesAfterCommit?: number }[] = [];
+		const run = runFallbackChain<FakeEvent>({
+			role: "role",
+			targets: ["blocked/model", "next/model"],
+			cooldowns,
+			policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, maxRetriesAfterCommit: 3 },
+			open: async (target) => {
+				opened.push(target);
+				return committedThen(failure);
+			},
+			forward: (event) => { forwarded.push(event); },
+			warn: (failedTarget, reason, nextTarget, _cooldown, maxRetriesAfterCommit) => {
+				warnings.push({ failedTarget, reason, ...(nextTarget ? { nextTarget } : {}), ...(maxRetriesAfterCommit ? { maxRetriesAfterCommit } : {}) });
+			},
+		});
+		if (failure === "error") await run;
+		else await assert.rejects(run, failure === "throw" ? /stream broke/u : /without a terminal event/u);
+		assert.deepEqual(opened, ["blocked/model"], `${failure} does not swap targets inside the stream`);
+		assert.equal(forwarded.some((event) => event.type === "text_start"), true);
+		if (failure === "error") assert.equal(forwarded.at(-1)?.type, "error");
+		assert.deepEqual(warnings, [{
+			failedTarget: "blocked/model",
+			reason: failure === "error" ? "blocked by policy" : failure === "throw" ? "stream broke" : "stream ended without a terminal event",
+			nextTarget: "next/model",
+			maxRetriesAfterCommit: 3,
+		}], failure);
+		assert.ok(cooldowns.isActive("blocked/model"), `${failure} cools the failed target`);
+	}
+});
+
+test("maxRetriesAfterCommit does not arm a retry on the last target, after an abort, or at 0", async () => {
+	const warned: string[] = [];
+	await runFallbackChain<FakeEvent>({
+		role: "role",
+		targets: ["first/model", "last/model"],
+		cooldowns: createCooldownRegistry(() => 0),
+		policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, maxRetriesAfterCommit: 3 },
+		open: async (target) => target === "first/model" ? throwBeforeEvent("down") : committedThen("error"),
+		forward: () => undefined,
+		warn: (failedTarget, _reason, _next, _cooldown, maxRetriesAfterCommit) => { warned.push(`${failedTarget}:${maxRetriesAfterCommit !== undefined}`); },
+	});
+	assert.deepEqual(warned, ["first/model:false"]);
+
+	const abortError = new Error("cancelled");
+	abortError.name = "AbortError";
+	await assert.rejects(
+		runFallbackChain<FakeEvent>({
+			role: "role",
+			targets: ["first/model", "unused/model"],
+			policy: { cooldown: BUILT_IN_COOLDOWN_POLICY, maxRetriesAfterCommit: 3 },
+			open: async () => (async function* () {
+				yield { type: "text_start" } as FakeEvent;
+				throw abortError;
+			})(),
+			forward: () => undefined,
+			warn: () => assert.fail("an abort must not arm a retry"),
+		}),
+		(error) => error === abortError,
+	);
+});
+
 test("formats every failure when all targets are exhausted", async () => {
 	const expected = formatExhaustionError("role", [
 		{ target: "missing/model", reason: 'Model alias "role" targets unknown model "missing/model"' },
@@ -935,4 +1001,11 @@ async function* emitTwoThenThrow(): AsyncGenerator<FakeEvent> {
 	yield { type: "start", partial: "partial" };
 	yield { type: "text_start", partial: "partial" };
 	throw new Error("stream broke");
+}
+
+async function* committedThen(failure: "error" | "throw" | "end"): AsyncGenerator<FakeEvent> {
+	yield { type: "start" };
+	yield { type: "text_start", partial: "visible partial" };
+	if (failure === "throw") throw new Error("stream broke");
+	if (failure === "error") yield { type: "error", reason: "error", error: { errorMessage: "blocked by policy" } };
 }

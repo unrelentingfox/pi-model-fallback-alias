@@ -55,8 +55,8 @@ Aliases live in `<agent-dir>/model-alias.json`, normally
 ```
 
 Each key registers `alias/<key>` as a Pi model. A value can be a model string,
-an ordered array, or an object with `targets`, `timeouts`, `cooldown`, and
-`streamThinkingBeforeCommit`.
+an ordered array, or an object with `targets`, `timeouts`, `cooldown`,
+`streamThinkingBeforeCommit`, and `maxRetriesAfterCommit`.
 
 `streamThinkingBeforeCommit` is an optional boolean, defaulting to `false`.
 Set it in `$defaults` to enable live thinking for all aliases, or in an
@@ -76,6 +76,22 @@ switch targets. Abandoned thinking disappears on fallback and is not saved in
 the final assistant message or sent in later model context. The stream emits
 one public start and one terminal event; final content belongs only to the last
 target. This does not reclassify prose as thinking or combine thinking with text.
+
+`maxRetriesAfterCommit` is an optional non-negative integer, set the same way.
+It is disabled when unset or `0`; set `0` in an alias to disable an inherited
+default. When enabled, a target that fails after its text or tool output is
+visible, for example a provider policy block in mid-stream, enters cooldown
+while another target remains, and the failure stays in the transcript
+unchanged. After the run settles, the extension retries the request with a
+hidden custom message, so the transcript shows a
+`retrying the request on <target>` indicator instead of a prompt the user did
+not type; the cooldown routes that request to the next target. Pi leaves failed
+responses out of model context, so no model receives the failed partial output.
+
+At most `maxRetriesAfterCommit` retries run per user input; new input resets
+the count. A retry is skipped when the user types first, a later response
+succeeds, the run was aborted, or the session has no UI. A failure on the last
+target sends no retry.
 
 `timeouts` applies while another target remains:
 
@@ -116,7 +132,7 @@ Use an alias anywhere Pi accepts a model reference:
 
 - Failover advances on resolution, authentication, connection, and HTTP errors
   until output commits. It never swaps providers after text or tool output is
-  visible.
+  visible; `maxRetriesAfterCommit` retries such failures as new turns instead.
 - By default, start and thinking events are buffered before commit. Enable
   `streamThinkingBeforeCommit` to show thinking while keeping pre-output failover.
 - Failed concrete targets enter an exponential cooldown. State is shared by
