@@ -17,6 +17,7 @@ export const MAP_PATH = process.env.PI_MODEL_ALIAS_MAP || DEFAULT_MAP_PATH;
 const EMPTY_CONFIG: AliasConfig = {
 	aliases: new Map(),
 	statusRefreshMs: DEFAULT_STATUS_REFRESH_MS,
+	cooldownScope: "shared",
 	policyFor: () => BUILT_IN_POLICY,
 	warnings: [],
 	settingWarnings: [],
@@ -60,8 +61,8 @@ export function loadAliasConfig(debugLog: DebugLog, path = MAP_PATH): AliasConfi
 }
 
 /**
- * Per-stream policy source. Cooldown state is shared across processes, so each
- * stream re-reads the map instead of trusting a startup snapshot. A bad file
+ * Per-stream policy source. Each stream re-reads the map so policy edits
+ * take effect without a reload. A bad file
  * fails open on the last valid policy: availability matters more than making
  * every process agree during a broken edit.
  */

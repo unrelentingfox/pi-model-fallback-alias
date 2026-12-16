@@ -9,7 +9,7 @@
 
 A [Pi](https://github.com/earendil-works/pi) extension that exposes stable
 `alias/*` role models backed by configurable provider/model chains. It adds
-pre-output failover, shared cooldowns, latency controls, footer status, and
+pre-output failover, configurable cooldown scope, latency controls, footer status, and
 durable transcript warnings without owning target-provider credentials.
 
 ## Install
@@ -33,6 +33,7 @@ Aliases live in `<agent-dir>/model-alias.json`, normally
 ```json
 {
   "$settings": {
+    "cooldownScope": "session",
     "statusRefreshMs": 2000
   },
   "$defaults": {
@@ -105,7 +106,14 @@ clearing a target's cooldown state. `$defaults.cooldownResetSuccesses` is a
 legacy, defaults-only shorthand for `$defaults.cooldown.resetSuccesses`; set one
 or the other, not both.
 
-Set `$settings.statusRefreshMs` to control how often the footer rechecks shared
+Set `$settings.cooldownScope` to `"session"` to keep cooldowns in memory for
+one live Pi session. New sessions, resumed sessions, and `/reload` start
+with no session cooldowns. The default, `"shared"`, persists cooldowns across
+Pi processes that use the same state directory. In session mode, calls
+without a recognized live session ID still fail over, but do not read or
+update a live session’s cooldowns. Latency logs stay shared.
+
+Set `$settings.statusRefreshMs` to control how often the footer rechecks
 cooldown state. It defaults to 2000 milliseconds and must be an integer from 1
 to 60000. Invalid settings warn and use the default without disabling aliases.
 `$settings` and alias definitions, including target chains, load on `/reload`.
@@ -135,16 +143,16 @@ Use an alias anywhere Pi accepts a model reference:
   visible; `maxRetriesAfterCommit` retries such failures as new turns instead.
 - By default, start and thinking events are buffered before commit. Enable
   `streamThinkingBeforeCommit` to show thinking while keeping pre-output failover.
-- Failed concrete targets enter an exponential cooldown. State is shared by
-  aliases and Pi processes. Cooled targets are skipped while alternatives
-  remain and retried before final exhaustion.
+- Failed concrete targets enter an exponential cooldown. Aliases in the same
+  scope share cooldowns for the same concrete target. Cooled targets are
+  skipped while alternatives remain and retried before final exhaustion.
 - Per-role latency limits can cover time to first event, event stalls, and the
   total pre-commit interval. A timeout is active only while another target
   remains.
 - The alias model mirrors the selected target's context window, output limit,
   and cost. Assistant messages preserve the logical alias identity while
   `responseModel` records the concrete model.
-- `/model-alias-reset-cooldown` clears shared cooldown state.
+- `/model-alias-reset-cooldown` clears cooldowns in the configured scope.
 - `/model-alias-targets [role]` renders all flattened fallback chains, or one selected
   role, in the transcript.
 - `/model-alias-latency-report [role]` renders attempt statistics in the transcript.
@@ -160,7 +168,7 @@ Runtime state is outside the installed package. The default directory is:
 Set `PI_MODEL_ALIAS_STATE_DIR` to an absolute or relative path to override it.
 The directory contains:
 
-- `cooldown-state.json`, atomically replaced and reloaded by modification time.
+- `cooldown-state.json`, used only in shared mode.
 - `pi-model-alias-debug.jsonl`, a rotating troubleshooting and latency log.
 
 The active log rotates after 1 MiB and retained archives expire after seven

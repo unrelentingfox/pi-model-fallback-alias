@@ -38,7 +38,7 @@ interface AliasStreamDependencies {
 	/** Re-read per stream so every process follows the current shared rules. */
 	policyFor(role: string): PolicyLoad;
 	aliasModels: Model<Api>[];
-	session: AliasSession<Registry, ExtensionContext["ui"]>;
+	session: Pick<AliasSession<Registry>, "registry" | "activeTargets">;
 	cooldowns: CooldownRegistry;
 	debugLog: DebugLog;
 	onTargetSelected(role: string, targetRef: string): void;

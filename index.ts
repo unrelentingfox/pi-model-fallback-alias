@@ -7,10 +7,10 @@ import { registerAliasApiProvider } from "./src/alias/api-registration.ts";
 import { createAliasAuth } from "./src/alias/auth-gate.ts";
 import { createSharedCooldownRegistry } from "./src/cooldown-store.ts";
 import { createDebugLog, type DebugLog } from "./src/debug-log.ts";
-import { describeFailure, type AliasConfig, type CooldownRegistry } from "./src/fallback/index.ts";
+import { createCooldownRegistry, describeFailure, type AliasConfig, type CooldownRegistry } from "./src/fallback/index.ts";
 import { EXTENSION_LATENCY_LOG_PATH, expandLogPaths, readLatencyLog } from "./src/latency/log.ts";
 import { createLatencyReport, createLatencyReportEntry } from "./src/latency/report.ts";
-import { aliasSessionSlot, type AliasSessionSlot } from "./src/session-slot.ts";
+import { aliasSessionSlot, routeAliasStreams, type AliasSessionSlot } from "./src/session-slot.ts";
 import { renderStatusTick, startSession, type AliasSession as StatusSession } from "./src/status/session-status.ts";
 import {
 	appendAliasTargetsEntry,
@@ -57,8 +57,9 @@ export default function piModelAlias(pi: ExtensionAPI): void {
 
 export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAliasDependencies = {}): void {
 	const debugLog = dependencies.debugLog ?? DEBUG_LOG;
-	const targetCooldowns = dependencies.cooldowns ?? TARGET_COOLDOWNS;
 	const aliasConfig = dependencies.aliasConfig ?? loadAliasConfig(debugLog);
+	const sessionLocal = aliasConfig.cooldownScope === "session";
+	let targetCooldowns = dependencies.cooldowns ?? (sessionLocal ? createCooldownRegistry() : TARGET_COOLDOWNS);
 	const { aliases } = aliasConfig;
 	let pendingConfigWarnings = [...aliasConfig.warnings];
 	let pendingSettingWarnings = [...aliasConfig.settingWarnings];
@@ -127,14 +128,11 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 			if (!session.hasUI) console.warn(`[pi-model-alias] ${formatPolicyWarning(warning)}`);
 		},
 	});
+	const streamDefaults = { aliases, policyFor, aliasModels, debugLog, timers: dependencies.timers };
 	const streams = createAliasStreams({
-		aliases,
-		policyFor,
-		aliasModels,
+		...streamDefaults,
 		session,
-		cooldowns: targetCooldowns,
-		debugLog,
-		timers: dependencies.timers,
+		get cooldowns() { return targetCooldowns; },
 		onTargetSelected() {
 			publishStatus();
 		},
@@ -148,7 +146,28 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 			publishStatus();
 		},
 	});
-	void registerAliasApiProvider(streams);
+	let sessionId: string | undefined;
+	function forgetSessionStreams(): void {
+		const routes = sessionSlot.streamsBySessionId;
+		if (sessionId !== undefined && routes?.get(sessionId) === streams) routes.delete(sessionId);
+		sessionId = undefined;
+	}
+	const detachedPolicyFor = createPolicyLoader({ debugLog, initial: aliasConfig, onWarning() {} });
+	const routedStreams = routeAliasStreams((requestId) => {
+		const routed = requestId === undefined ? undefined : sessionSlot.streamsBySessionId?.get(requestId);
+		if (routed) return routed;
+		if (!sessionLocal) return streams;
+		// No known owner: keep failover available without touching any live session's state.
+		return createAliasStreams({
+			...streamDefaults,
+			policyFor: detachedPolicyFor,
+			session: { registry: session.registry, activeTargets: new Map() },
+			cooldowns: createCooldownRegistry(),
+			onTargetSelected() {},
+			onFailover(data) { debugLog.log("failover-warn", { ...data }); },
+		});
+	});
+	void registerAliasApiProvider(routedStreams);
 	registerTranscriptRenderers(pi);
 
 	pi.registerProvider(createProvider({
@@ -158,10 +177,17 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 		// drops it and resolves the selected target's real auth.
 		auth: createAliasAuth(MAP_PATH),
 		models: aliasModels,
-		api: streams,
+		api: routedStreams,
 	}));
 
 	pi.on("session_start", (_event, ctx) => {
+		forgetSessionStreams();
+		if (sessionLocal) {
+			targetCooldowns = dependencies.cooldowns ?? createCooldownRegistry();
+			session.activeTargets.clear();
+		}
+		sessionId = ctx.sessionManager?.getSessionId();
+		if (sessionId !== undefined) (sessionSlot.streamsBySessionId ??= new Map()).set(sessionId, streams);
 		session.model = ctx.model;
 		// Publish for unbound copies. A headless session must not replace the
 		// registry of an interactive session that is already bound.
@@ -196,6 +222,7 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 	});
 
 	pi.on("session_shutdown", () => {
+		forgetSessionStreams();
 		retryPending = undefined;
 		retriesSinceInput = 0;
 		stopStatusRefresh();
