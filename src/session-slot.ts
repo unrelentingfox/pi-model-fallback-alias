@@ -1,3 +1,4 @@
+import type { ProviderStreams } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export type AliasRegistry = ExtensionContext["modelRegistry"];
@@ -19,6 +20,8 @@ export type AliasRegistry = ExtensionContext["modelRegistry"];
  */
 export interface AliasSessionSlot {
 	registry: AliasRegistry | undefined;
+	/** Routes direct dispatch to the owner instead of the last copy to register. */
+	streamsBySessionId?: Map<string, ProviderStreams>;
 	/**
 	 * True once any copy in this process received a UI session. Every copy then
 	 * keeps warnings off stderr, where a live TUI would draw over them.
@@ -32,4 +35,11 @@ const SLOT_KEY = Symbol.for("pi-model-fallback-alias.session-slot");
 export function aliasSessionSlot(): AliasSessionSlot {
 	const store = globalThis as { [SLOT_KEY]?: AliasSessionSlot };
 	return (store[SLOT_KEY] ??= { registry: undefined, hasUI: false });
+}
+
+export function routeAliasStreams(select: (sessionId?: string) => ProviderStreams): ProviderStreams {
+	return {
+		stream: (model, context, options) => select(options?.sessionId).stream(model, context, options),
+		streamSimple: (model, context, options) => select(options?.sessionId).streamSimple(model, context, options),
+	};
 }

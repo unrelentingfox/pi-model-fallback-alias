@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Model, Provider } from "@earendil-works/pi-ai";
+import type { Model, Provider, ProviderStreams } from "@earendil-works/pi-ai";
+import { getApiProvider } from "@earendil-works/pi-ai/compat";
+import { setImmediate } from "node:timers/promises";
 import { installPiModelAlias, RETRY_MESSAGE_TYPE, RETRY_PROMPT } from "../index.ts";
 import { aliasSessionSlot } from "../src/session-slot.ts";
 import { parseAliasConfig } from "../src/fallback/index.ts";
@@ -349,6 +351,81 @@ test("a later headless bound copy does not replace an interactive copy's registr
 
 	assert.deepEqual(calls, ["interactive", "headless", "interactive"]);
 	assert.strictEqual(slot.registry, interactiveRegistry);
+});
+
+test("session cooldowns isolate failover, reset, and compatibility dispatch", async () => {
+	const sessionSlot = { registry: undefined, hasUI: false };
+	const aliasConfig = parseAliasConfig({
+		$settings: { cooldownScope: "session" },
+		coder: ["provider/primary", "provider/fallback"],
+	});
+	const model = aliasModel("coder", "alias");
+	const request = (provider: Pick<ProviderStreams, "streamSimple">, sessionId?: string) =>
+		provider.streamSimple(model, { messages: [] }, { sessionId }).result();
+	function session(id: string) {
+		const copy = harness();
+		const attempts: string[] = [];
+		const registry = failoverRegistry();
+		const targetProvider = registry.getProvider();
+		const statuses: Array<string | undefined> = [];
+		const start = () => copy.listeners.get("session_start")?.({} as never, {
+			model,
+			sessionManager: { getSessionId: () => id },
+			modelRegistry: {
+				...registry,
+				getProvider: () => ({
+					async *streamSimple(target: Model<"test">) {
+						attempts.push(target.id);
+						yield* targetProvider.streamSimple(target);
+					},
+				}),
+			},
+			hasUI: true,
+			ui: { ...uiStub(), setStatus: (_key: string, value?: string) => statuses.push(value) },
+		} as never);
+		installPiModelAlias(copy.pi as never, { aliasConfig, sessionSlot, debugLog: { log() {} } });
+		return {
+			copy, attempts, statuses, start,
+			provider: copy.providers[0] as ProviderStreams,
+			shutdown: () => copy.listeners.get("session_shutdown")?.({} as never, {} as never),
+		};
+	}
+	const first = session("first");
+	await first.start();
+	await request(first.provider, "first");
+	assert.deepEqual(first.attempts.splice(0), ["primary", "fallback"]);
+	assert.match(first.statuses.at(-1) ?? "", /primary/);
+
+	const second = session("second");
+	await second.start();
+	assert.doesNotMatch(second.statuses.at(-1) ?? "", /CD:/);
+	await setImmediate();
+	const compat = getApiProvider(model.api)!;
+	await request(compat, "first");
+	await request(compat, "second");
+	assert.deepEqual(first.attempts.splice(0), ["fallback"]);
+	assert.deepEqual(second.attempts.splice(0), ["primary", "fallback"]);
+
+	await first.copy.commands.get("model-alias-reset-cooldown")?.handler();
+	await request(first.provider, "first");
+	await request(second.provider, "second");
+	assert.deepEqual(first.attempts.splice(0), ["primary", "fallback"]);
+	assert.deepEqual(second.attempts.splice(0), ["fallback"]);
+
+	const statusCount = second.statuses.length;
+	await request(compat);
+	await request(second.provider, "unknown");
+	assert.deepEqual(second.attempts.splice(0), ["primary", "fallback", "primary", "fallback"]);
+	assert.equal(second.statuses.length, statusCount, "unidentified calls do not update a session footer");
+
+	await first.shutdown();
+	await request(compat, "first");
+	assert.deepEqual(first.attempts, [], "shutdown removes the compatibility route");
+	await first.start();
+	await request(compat, "first");
+	assert.deepEqual(first.attempts, ["primary", "fallback"], "restarting the same session starts clean");
+	await first.shutdown();
+	await second.shutdown();
 });
 
 function committedFailureRegistry() {

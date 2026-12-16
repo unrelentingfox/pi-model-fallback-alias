@@ -44,6 +44,7 @@ export interface AliasPolicyInput {
 export interface AliasConfig {
 	aliases: AliasMap;
 	statusRefreshMs: number;
+	cooldownScope: "shared" | "session";
 	policyFor(role: string): AliasPolicy;
 	warnings: readonly AliasExpansionWarning[];
 	settingWarnings: readonly AliasSettingWarning[];

@@ -31,6 +31,7 @@ export function parseAliasConfig(value: unknown): AliasConfig {
 	return {
 		aliases: expanded.aliases,
 		statusRefreshMs: settings.statusRefreshMs,
+		cooldownScope: settings.cooldownScope,
 		policyFor(role) {
 			return rolePolicies.get(role) ?? defaults;
 		},
@@ -76,41 +77,34 @@ function parseDefaultsPolicy(value: unknown): AliasPolicyInput {
 	};
 }
 
-function parseSettings(value: unknown): { statusRefreshMs: number; warnings: AliasSettingWarning[] } {
-	if (value === undefined) return { statusRefreshMs: DEFAULT_STATUS_REFRESH_MS, warnings: [] };
-	if (!isRecord(value)) {
-		return invalidSettings("$settings", "expected an object");
-	}
-
-	const unknownKeys = Object.keys(value).filter((key) => key !== "statusRefreshMs");
-	if (unknownKeys.length > 0) {
-		return invalidSettings("$settings", `unknown setting(s): ${unknownKeys.join(", ")}`);
-	}
-	if (value.statusRefreshMs === undefined) {
-		return { statusRefreshMs: DEFAULT_STATUS_REFRESH_MS, warnings: [] };
-	}
-	if (
-		typeof value.statusRefreshMs !== "number" ||
-		!Number.isSafeInteger(value.statusRefreshMs) ||
-		value.statusRefreshMs <= 0 ||
-		value.statusRefreshMs > MAX_STATUS_REFRESH_MS
-	) {
-		return invalidSettings(
-			"$settings.statusRefreshMs",
-			`expected an integer from 1 to ${MAX_STATUS_REFRESH_MS}`,
-		);
-	}
-	return { statusRefreshMs: value.statusRefreshMs, warnings: [] };
-}
-
-function invalidSettings(setting: string, reason: string): {
-	statusRefreshMs: number;
+function parseSettings(value: unknown): Pick<AliasConfig, "statusRefreshMs" | "cooldownScope"> & {
 	warnings: AliasSettingWarning[];
 } {
-	return {
-		statusRefreshMs: DEFAULT_STATUS_REFRESH_MS,
-		warnings: [{ setting, reason: `${reason}; using ${DEFAULT_STATUS_REFRESH_MS}ms` }],
-	};
+	const warnings: AliasSettingWarning[] = [];
+	const settings = isRecord(value) ? value : {};
+	const unknownKeys = Object.keys(settings).filter((key) => key !== "statusRefreshMs" && key !== "cooldownScope");
+	if (value !== undefined && !isRecord(value)) warnRefresh("$settings", "expected an object");
+	if (unknownKeys.length > 0) warnings.push({ setting: "$settings", reason: `unknown setting(s): ${unknownKeys.join(", ")}` });
+
+	let statusRefreshMs = DEFAULT_STATUS_REFRESH_MS;
+	const refresh = settings.statusRefreshMs;
+	if (refresh !== undefined) {
+		if (typeof refresh === "number" && Number.isSafeInteger(refresh) && refresh > 0 && refresh <= MAX_STATUS_REFRESH_MS) {
+			statusRefreshMs = refresh;
+		} else {
+			warnRefresh("$settings.statusRefreshMs", `expected an integer from 1 to ${MAX_STATUS_REFRESH_MS}`);
+		}
+	}
+
+	const scope = settings.cooldownScope;
+	if (scope !== undefined && scope !== "shared" && scope !== "session") {
+		warnings.push({ setting: "$settings.cooldownScope", reason: 'expected "shared" or "session"; using "shared"' });
+	}
+	return { statusRefreshMs, cooldownScope: scope === "session" ? "session" : "shared", warnings };
+
+	function warnRefresh(setting: string, reason: string): void {
+		warnings.push({ setting, reason: `${reason}; using ${DEFAULT_STATUS_REFRESH_MS}ms` });
+	}
 }
 
 function parseRoleConfig(role: string, value: unknown): { targets: readonly string[]; policy: AliasPolicyInput } {

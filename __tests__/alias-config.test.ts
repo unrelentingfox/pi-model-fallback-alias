@@ -111,8 +111,19 @@ test("warns and uses the default for invalid extension settings", () => {
 	assert.equal(unknown.statusRefreshMs, DEFAULT_STATUS_REFRESH_MS);
 	assert.deepEqual(unknown.settingWarnings, [{
 		setting: "$settings",
-		reason: `unknown setting(s): unknown; using ${DEFAULT_STATUS_REFRESH_MS}ms`,
+		reason: "unknown setting(s): unknown",
 	}]);
+});
+
+test("cooldown scope defaults to shared and validates independently of status refresh", () => {
+	const config = ($settings?: unknown) => parseAliasConfig({ $settings, coder: "provider/model" });
+	assert.equal(config().cooldownScope, "shared");
+	assert.equal(config({ cooldownScope: "shared" }).cooldownScope, "shared");
+	assert.equal(config({ cooldownScope: "session", statusRefreshMs: 0, unknown: true }).cooldownScope, "session");
+	const invalid = config({ cooldownScope: "global", statusRefreshMs: 25 });
+	assert.equal(invalid.cooldownScope, "shared");
+	assert.equal(invalid.statusRefreshMs, 25);
+	assert.deepEqual(invalid.settingWarnings.map(({ setting }) => setting), ["$settings.cooldownScope"]);
 });
 
 test("ignores top-level metadata keys prefixed with a dollar sign", () => {
