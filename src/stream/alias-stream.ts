@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { PolicyLoad } from "../alias-config.ts";
-import { mirrorTargetMetadata, targetsFor, ZERO_COST } from "../alias/alias-model.ts";
+import { mirrorPromptCache, mirrorTargetMetadata, targetsFor, ZERO_COST } from "../alias/alias-model.ts";
 import { ALIAS_API_ID } from "../alias/api-registration.ts";
 import type { DebugLog } from "../debug-log.ts";
 import {
@@ -103,6 +103,7 @@ function createFallbackStream(
 				metadataByTarget.delete(targetRef);
 				const target = await resolveAuthenticatedTarget(aliasModel.id, targetRef, registry);
 				mirrorTargetMetadata(aliasModel, aliasModels, target.model);
+				mirrorPromptCache(aliasModel, aliasModels, targets, registry);
 				const stream = openTargetStream(
 					kind,
 					target,

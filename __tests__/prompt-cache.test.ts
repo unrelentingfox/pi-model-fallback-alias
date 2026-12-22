@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aliasModel, initializeAliasMetadata, minimumPromptCache } from "../src/alias/alias-model.ts";
+import { aliasModel, initializeAliasMetadata, minimumPromptCache, mirrorPromptCache } from "../src/alias/alias-model.ts";
 
 type PromptCache = { short?: number; long?: number };
 
@@ -25,6 +25,14 @@ test("initializes the registered alias with the derived lifetime", () => {
 	const model = aliasModel("coder", "alias");
 	initializeAliasMetadata(new Map([["coder", ["p/a", "p/b"]]]), [model], registry);
 	assert.deepEqual((model as { promptCache?: PromptCache }).promptCache, { short: 300, long: 1800 });
+});
+
+test("updates the stream copy and the registered alias from the current registry", () => {
+	const registered = aliasModel("coder", "alias");
+	const streamCopy = { ...registered };
+	mirrorPromptCache(streamCopy, [registered], ["p/a"], registryOf({ "p/a": { short: 300 } }));
+	assert.deepEqual((streamCopy as { promptCache?: PromptCache }).promptCache, { short: 300 });
+	assert.deepEqual((registered as { promptCache?: PromptCache }).promptCache, { short: 300 });
 });
 
 function registryOf(caches: Record<string, PromptCache | undefined>): never {

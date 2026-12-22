@@ -349,7 +349,8 @@ test("a later headless bound copy does not replace an interactive copy's registr
 	await collectProvider(headless, "coder");
 	await collectProvider(unbound, "coder");
 
-	assert.deepEqual(calls, ["interactive", "headless", "interactive"]);
+	// Each stream resolves its target, then every target for the prompt cache lifetime.
+	assert.deepEqual(calls, ["interactive", "interactive", "headless", "headless", "interactive", "interactive"]);
 	assert.strictEqual(slot.registry, interactiveRegistry);
 });
 

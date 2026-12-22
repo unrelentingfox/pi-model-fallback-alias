@@ -39,7 +39,7 @@ export function initializeAliasMetadata(aliases: AliasMap, aliasModels: Model<Ap
 			const targets = targetsFor(aliasModel, aliases);
 			const target = resolveFirstTarget(aliasModel.id, targets, registry);
 			mirrorTargetMetadata(aliasModel, aliasModels, target.model);
-			Object.assign(aliasModel, { promptCache: minimumPromptCache(aliasModel.id, targets, registry) });
+			mirrorPromptCache(aliasModel, aliasModels, targets, registry);
 		} catch (error) {
 			console.warn(
 				`[pi-model-alias] Metadata initialization failed; will retry at stream time: ${describeFailure(error)}`,
@@ -56,8 +56,7 @@ export function targetsFor(aliasModel: Model<Api>, aliases: AliasMap): readonly 
 
 export function mirrorTargetMetadata(aliasModel: Model<Api>, aliasModels: Model<Api>[], targetModel: Model<Api>): void {
 	// Concurrent requests use last-writer-wins display metadata; streamed usage remains target-specific.
-	const registeredModel = aliasModels.find((model) => model.id === aliasModel.id);
-	for (const model of new Set([aliasModel, registeredModel].filter((item): item is Model<Api> => item !== undefined))) {
+	for (const model of aliasCopies(aliasModel, aliasModels)) {
 		model.contextWindow = targetModel.contextWindow;
 		model.cost = targetModel.cost;
 		model.maxTokens = targetModel.maxTokens;
@@ -65,6 +64,16 @@ export function mirrorTargetMetadata(aliasModel: Model<Api>, aliasModels: Model<
 		model.input = targetModel.input;
 		model.thinkingLevelMap = targetModel.thinkingLevelMap;
 	}
+}
+
+export function mirrorPromptCache(
+	aliasModel: Model<Api>,
+	aliasModels: Model<Api>[],
+	targets: readonly string[],
+	registry: Registry,
+): void {
+	const promptCache = minimumPromptCache(aliasModel.id, targets, registry);
+	for (const model of aliasCopies(aliasModel, aliasModels)) Object.assign(model, { promptCache });
 }
 
 // Any target can serve a cache warm after a fallback, so use the shortest lifetime of all targets.
@@ -87,3 +96,7 @@ function targetPromptCache(aliasId: string, targetRef: string, registry: Registr
 	}
 }
 
+function aliasCopies(aliasModel: Model<Api>, aliasModels: Model<Api>[]): Set<Model<Api>> {
+	const registeredModel = aliasModels.find((model) => model.id === aliasModel.id);
+	return new Set([aliasModel, registeredModel].filter((item): item is Model<Api> => item !== undefined));
+}
