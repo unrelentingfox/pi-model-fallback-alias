@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0](https://github.com/unrelentingfox/pi-model-fallback-alias/compare/v0.2.1...v0.3.0) (2026-12-22)
+
+
+### Features
+
+* add session-local cooldown scope ([#42](https://github.com/unrelentingfox/pi-model-fallback-alias/issues/42)) ([305bfb6](https://github.com/unrelentingfox/pi-model-fallback-alias/commit/305bfb6f961997bffedb1cfd9e8920b4af067271))
+* retry committed failures up to a limit ([#41](https://github.com/unrelentingfox/pi-model-fallback-alias/issues/41)) ([3658997](https://github.com/unrelentingfox/pi-model-fallback-alias/commit/3658997cb1faecd768dd7cb73c6440c02e9ab5fc))
+* stream thinking before fallback commits ([#36](https://github.com/unrelentingfox/pi-model-fallback-alias/issues/36)) ([3cba525](https://github.com/unrelentingfox/pi-model-fallback-alias/commit/3cba525d989f8d85a61e9c7b56513a0a7ce3bd42))
+
+
+### Bug Fixes
+
+* drop replayed thinking from target requests ([#43](https://github.com/unrelentingfox/pi-model-fallback-alias/issues/43)) ([0830aac](https://github.com/unrelentingfox/pi-model-fallback-alias/commit/0830aac90436a11d1a78b64a8e42b7a7219479df))
+* replay signed thinking for the same target ([#45](https://github.com/unrelentingfox/pi-model-fallback-alias/issues/45)) ([0f250a9](https://github.com/unrelentingfox/pi-model-fallback-alias/commit/0f250a9b19bdeeabd0c9936e2ae0bbde746c022b))
+
 ## [0.2.1](https://github.com/unrelentingfox/pi-model-fallback-alias/compare/v0.2.0...v0.2.1) (2026-10-13)
 
 
