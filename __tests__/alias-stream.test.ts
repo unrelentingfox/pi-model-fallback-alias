@@ -94,37 +94,61 @@ test("rewrites fallback success while retaining the fallback target", async () =
 
 	assert.equal(events.length, 1);
 	assertAliasIdentity(doneOf(events[0]!), "fallback-model");
+	assert.deepEqual(aliasTargetOf(doneOf(events[0]!)), targetIdentity("fallback-model"));
 	assert.equal(activeTargets.get("coder"), "target/fallback-model");
 });
 
-test("removes assistant thinking from the outgoing context without mutating the caller's", async () => {
+test("drops thinking the target cannot replay without mutating the caller's context", async () => {
+	const signed = { type: "thinking", thinking: "private reasoning", thinkingSignature: "sig" } as const;
+	const answer = { type: "text", text: "answer" } as const;
 	const history: Context = {
 		messages: [
 			{ role: "user", content: [{ type: "text", text: "question" }], timestamp: 120 },
-			targetMessage({
-				content: [
-					{ type: "thinking", thinking: "private reasoning", thinkingSignature: "sig" },
-					{ type: "text", text: "answer" },
-				],
-			}),
+			aliasMessage(undefined, [signed, answer]),
+			aliasMessage(targetIdentity("other-model"), [signed, answer]),
+			targetMessage({ model: "other-model", content: [signed, answer] }),
 			{ role: "user", content: [{ type: "text", text: "follow-up" }], timestamp: 124 },
 		],
 	};
 	const expected = structuredClone(history);
-	let received: Context | undefined;
-	const { stream } = aliasStream(
-		{ "target-model": [doneEvent(targetMessage())] },
-		{ context: history, onContext: (context) => (received = context) },
-	);
+	const forwarded = (await requestContext(history)).messages as AssistantMessage[];
 
-	await collect(stream);
-
-	const forwarded = received!.messages as AssistantMessage[];
-	assert.deepEqual(forwarded[1]!.content, [{ type: "text", text: "answer" }]);
-	assert.equal(forwarded.length, 3);
+	for (const index of [1, 2, 3]) {
+		assert.deepEqual(forwarded[index]!.content, [answer]);
+		assert.equal(forwarded[index]!.model, (expected.messages[index] as AssistantMessage).model);
+	}
 	assert.deepEqual(forwarded[0], expected.messages[0]);
-	assert.deepEqual(forwarded[2], expected.messages[2]);
+	assert.deepEqual(forwarded[4], expected.messages[4]);
 	assert.deepEqual(history, expected);
+});
+
+test("replays the target's own signed thinking under the target's identity", async () => {
+	const signed = { type: "thinking", thinking: "private reasoning", thinkingSignature: "sig" } as const;
+	const redacted = { type: "thinking", thinking: "", thinkingSignature: "opaque", redacted: true } as const;
+	const toolCall = { type: "toolCall", id: "call-1", name: "read", arguments: {}, thoughtSignature: "tool-sig" } as const;
+	const answer = { type: "text", text: "answer" } as const;
+	const history: Context = {
+		messages: [aliasMessage(targetIdentity("target-model"), [
+			signed,
+			{ type: "thinking", thinking: "aborted reasoning" },
+			redacted,
+			answer,
+			toolCall,
+		])],
+	};
+	const forwarded = (await requestContext(history)).messages[0] as AssistantMessage;
+
+	assert.deepEqual({ api: forwarded.api, provider: forwarded.provider, model: forwarded.model }, targetIdentity("target-model"));
+	assert.deepEqual(forwarded.content, [signed, redacted, answer, toolCall]);
+	assert.equal((history.messages[0] as AssistantMessage).model, "coder");
+});
+
+test("keeps direct history from the target unchanged", async () => {
+	const history: Context = {
+		messages: [targetMessage({ content: [{ type: "thinking", thinking: "reasoning", thinkingSignature: "sig" }] })],
+	};
+
+	assert.strictEqual(await requestContext(history), history);
 });
 
 test("keeps a thinking-free context untouched", async () => {
@@ -511,6 +535,31 @@ test("live thinking closes open reasoning before clearing and single-target term
 	if (end?.type === "thinking_end") assert.equal(end.content, "live");
 	assert.deepEqual(partialOf(abandoned[2]!).content, [{ type: "thinking", thinking: "" }, { type: "thinking", thinking: "" }]);
 });
+
+async function requestContext(history: Context): Promise<Context> {
+	let received: Context | undefined;
+	const { stream } = aliasStream(
+		{ "target-model": [doneEvent(targetMessage())] },
+		{ context: history, onContext: (context) => (received = context) },
+	);
+	await collect(stream);
+	return received!;
+}
+
+function targetIdentity(model: string): Pick<AssistantMessage, "api" | "provider" | "model"> {
+	return { api: "target-api", provider: "target-provider", model };
+}
+
+function aliasMessage(
+	aliasTarget: Pick<AssistantMessage, "api" | "provider" | "model"> | undefined,
+	content: AssistantMessage["content"],
+): AssistantMessage {
+	return { ...targetMessage({ api: "alias-delegate", provider: "alias", model: "coder", content }), ...(aliasTarget ? { aliasTarget } : {}) };
+}
+
+function aliasTargetOf(message: AssistantMessage): unknown {
+	return (message as AssistantMessage & { aliasTarget?: unknown }).aliasTarget;
+}
 
 function livePolicy(timeouts?: AliasPolicy["timeouts"]): AliasPolicy {
 	return { cooldown: BUILT_IN_COOLDOWN_POLICY, streamThinkingBeforeCommit: true, ...(timeouts ? { timeouts } : {}) };
