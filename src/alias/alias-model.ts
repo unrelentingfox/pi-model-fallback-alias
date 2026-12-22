@@ -76,13 +76,14 @@ export function mirrorPromptCache(
 	for (const model of aliasCopies(aliasModel, aliasModels)) Object.assign(model, { promptCache });
 }
 
-// Any target can serve a cache warm after a fallback, so use the shortest lifetime of all targets.
+// Any cached target can serve a warm after a fallback, so use the shortest lifetime among targets that declare one.
+// The warming decision stops warming while the active target declares none.
 export function minimumPromptCache(aliasId: string, targets: readonly string[], registry: Registry): PromptCache | undefined {
 	const caches = targets.map((targetRef) => targetPromptCache(aliasId, targetRef, registry));
 	const promptCache: PromptCache = {};
 	for (const tier of PROMPT_CACHE_TIERS) {
-		const lifetimes = caches.map((cache) => cache?.[tier]);
-		if (lifetimes.every((seconds): seconds is number => seconds !== undefined)) promptCache[tier] = Math.min(...lifetimes);
+		const lifetimes = caches.map((cache) => cache?.[tier]).filter((seconds): seconds is number => seconds !== undefined);
+		if (lifetimes.length > 0) promptCache[tier] = Math.min(...lifetimes);
 	}
 	return Object.keys(promptCache).length > 0 ? promptCache : undefined;
 }

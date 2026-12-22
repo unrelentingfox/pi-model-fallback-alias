@@ -151,10 +151,10 @@ Use an alias anywhere Pi accepts a model reference:
   remains.
 - The alias model mirrors the selected target's context window, output limit,
   and cost. Its prompt cache lifetime, which Pi uses for cache warming, is
-  the shortest lifetime of all its targets; a tier that any target lacks is
-  omitted. Before each refresh, the extension asks Pi whether the active
-  target's last request can be replayed safely and stops warming when it
-  cannot. Assistant messages preserve the logical alias identity while
+  the shortest lifetime among the targets that declare one. Before each
+  refresh, the extension asks Pi whether the active target's last request can
+  be replayed safely and whether that target has a lifetime, and stops warming
+  when either check fails. Assistant messages preserve the logical alias identity while
   `responseModel` records the concrete model and `aliasTarget` records the
   target that answered. When that target answers again, its earlier turns
   replay as they would for a direct call, with signed thinking intact.

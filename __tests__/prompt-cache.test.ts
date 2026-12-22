@@ -9,15 +9,14 @@ test("uses the shortest lifetime of each tier across all targets", () => {
 	assert.deepEqual(minimumPromptCache("coder", ["p/a", "p/b"], registry), { short: 300, long: 1800 });
 });
 
-test("drops a tier that any target lacks", () => {
-	const registry = registryOf({ "p/a": { short: 300, long: 3600 }, "p/b": { short: 600 } });
-	assert.deepEqual(minimumPromptCache("coder", ["p/a", "p/b"], registry), { short: 300 });
+test("ignores targets without a lifetime for a tier", () => {
+	const registry = registryOf({ "p/a": { short: 300, long: 3600 }, "p/b": { short: 600 }, "p/c": undefined });
+	assert.deepEqual(minimumPromptCache("coder", ["p/a", "p/b", "p/c", "missing/model"], registry), { short: 300, long: 3600 });
 });
 
-test("has no lifetime when a target is unknown or uncached", () => {
-	const registry = registryOf({ "p/a": { short: 300 }, "p/b": undefined });
-	assert.equal(minimumPromptCache("coder", ["p/a", "missing/model"], registry), undefined);
-	assert.equal(minimumPromptCache("coder", ["p/a", "p/b"], registry), undefined);
+test("has no lifetime when no target declares one", () => {
+	const registry = registryOf({ "p/b": undefined });
+	assert.equal(minimumPromptCache("coder", ["p/b", "missing/model"], registry), undefined);
 });
 
 test("initializes the registered alias with the derived lifetime", () => {
