@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Model, Provider, ProviderStreams } from "@earendil-works/pi-ai";
+import { normalizeContext } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { setImmediate } from "node:timers/promises";
 import { installPiModelAlias, RETRY_MESSAGE_TYPE, RETRY_PROMPT } from "../index.ts";
@@ -349,7 +350,8 @@ test("a later headless bound copy does not replace an interactive copy's registr
 	await collectProvider(headless, "coder");
 	await collectProvider(unbound, "coder");
 
-	assert.deepEqual(calls, ["interactive", "headless", "interactive"]);
+	// Each stream resolves its target, then every target for the prompt cache lifetime.
+	assert.deepEqual(calls, ["interactive", "interactive", "headless", "headless", "interactive", "interactive"]);
 	assert.strictEqual(slot.registry, interactiveRegistry);
 });
 
@@ -361,7 +363,7 @@ test("session cooldowns isolate failover, reset, and compatibility dispatch", as
 	});
 	const model = aliasModel("coder", "alias");
 	const request = (provider: Pick<ProviderStreams, "streamSimple">, sessionId?: string) =>
-		provider.streamSimple(model, { messages: [] }, { sessionId }).result();
+		provider.streamSimple(model, normalizeContext({ messages: [] }), { sessionId }).result();
 	function session(id: string) {
 		const copy = harness();
 		const attempts: string[] = [];
@@ -536,3 +538,21 @@ for (const policy of [{}, { maxRetriesAfterCommit: 0 }]) {
 		assert.deepEqual(sent, []);
 	});
 }
+
+test("stops cache warming when Pi cannot replay the alias's active target", async () => {
+	const copy = harness();
+	installPiModelAlias(copy.pi as never, {
+		aliasConfig: parseAliasConfig({ coder: "provider/target" }),
+		debugLog: { log() {} },
+		cooldowns: cooldowns(),
+		sessionSlot: { registry: undefined, hasUI: false },
+	});
+	const registry = { ...streamingRegistry(), find: () => ({ ...targetModel(), api: "anthropic-messages" }) };
+	await copy.listeners.get("session_start")?.({} as never, { model: { id: "coder", provider: "alias" }, modelRegistry: registry, hasUI: false } as never);
+	const provider = copy.providers.at(-1) as unknown as ProviderStreams;
+	await provider.streamSimple(aliasModel("coder", "alias"), normalizeContext({ messages: [] }), { reasoning: "high" }).result();
+	const decide = (model: { id: string; provider: string }) => copy.listeners.get("cache_warming_decision")?.({} as never, { model } as never);
+
+	assert.deepEqual(decide({ id: "coder", provider: "alias" }), { action: "stop" });
+	assert.equal(decide({ id: "coder", provider: "provider" }), undefined);
+});

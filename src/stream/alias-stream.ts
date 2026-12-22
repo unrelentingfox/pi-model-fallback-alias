@@ -4,7 +4,7 @@ import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
 	type AssistantMessageEventStream,
-	type Context,
+	type TranscriptContext,
 	type Model,
 	type Provider,
 	type ProviderResponse,
@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { PolicyLoad } from "../alias-config.ts";
-import { mirrorTargetMetadata, targetsFor, ZERO_COST } from "../alias/alias-model.ts";
+import { mirrorPromptCache, mirrorTargetMetadata, targetsFor, ZERO_COST } from "../alias/alias-model.ts";
 import { ALIAS_API_ID } from "../alias/api-registration.ts";
 import type { DebugLog } from "../debug-log.ts";
 import {
@@ -41,7 +41,7 @@ interface AliasStreamDependencies {
 	/** Re-read per stream so every process follows the current shared rules. */
 	policyFor(role: string): PolicyLoad;
 	aliasModels: Model<Api>[];
-	session: Pick<AliasSession<Registry>, "registry" | "activeTargets">;
+	session: Pick<AliasSession<Registry>, "registry" | "activeTargets" | "lastRequestOptions">;
 	cooldowns: CooldownRegistry;
 	debugLog: DebugLog;
 	onTargetSelected(role: string, targetRef: string): void;
@@ -62,7 +62,7 @@ export function createAliasStreams(dependencies: AliasStreamDependencies): Provi
 function createFallbackStream(
 	kind: StreamKind,
 	aliasModel: Model<Api>,
-	context: Context,
+	context: TranscriptContext,
 	options: StreamOptions | SimpleStreamOptions | undefined,
 	dependencies: AliasStreamDependencies,
 ): AssistantMessageEventStream {
@@ -103,6 +103,7 @@ function createFallbackStream(
 				metadataByTarget.delete(targetRef);
 				const target = await resolveAuthenticatedTarget(aliasModel.id, targetRef, registry);
 				mirrorTargetMetadata(aliasModel, aliasModels, target.model);
+				mirrorPromptCache(aliasModel, aliasModels, targets, registry);
 				const stream = openTargetStream(
 					kind,
 					target,
@@ -111,6 +112,7 @@ function createFallbackStream(
 					linkedSignal(options?.signal, attemptSignal),
 				);
 				session.activeTargets.set(aliasModel.id, targetRef);
+				session.lastRequestOptions?.set(aliasModel.id, options);
 				onTargetSelected(aliasModel.id, targetRef);
 				debugLog.log("open-attempt", { role: aliasModel.id, targetRef, ok: true });
 				return stream;
@@ -234,7 +236,7 @@ function emptyThinkingBlocks(length: number): AssistantMessage["content"] {
  * signature is dropped, since pi-ai would send it as text. Visible text, tool
  * calls, and tool results are preserved.
  */
-function forTarget(context: Context, target: Model<Api>): Context {
+function forTarget(context: TranscriptContext, target: Model<Api>): TranscriptContext {
 	let changed = false;
 	const messages = context.messages.map((message) => {
 		if (message.role !== "assistant") return message;
@@ -260,7 +262,7 @@ function replayFor(message: AliasAssistantMessage, target: Model<Api>): Assistan
 function openTargetStream(
 	kind: StreamKind,
 	target: { model: Model<Api>; provider: Provider; auth: ResolvedTargetAuth },
-	context: Context,
+	context: TranscriptContext,
 	options: StreamOptions | SimpleStreamOptions | undefined,
 	signal: AbortSignal | undefined,
 ): AssistantMessageEventStream {
