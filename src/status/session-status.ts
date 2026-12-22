@@ -1,3 +1,4 @@
+import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { DebugLog } from "../debug-log.ts";
 import { describeFailure, type AliasMap, type CooldownRegistry } from "../fallback/index.ts";
 import {
@@ -28,6 +29,7 @@ export interface AliasSession<Registry = unknown, Ui extends AliasSessionUi = Al
 	hasUI: boolean;
 	model: AliasSessionModel | undefined;
 	activeTargets: Map<string, string>;
+	lastRequestOptions?: Map<string, SimpleStreamOptions | undefined>;
 }
 
 export interface AliasSessionContext<Registry = unknown, Ui extends AliasSessionUi = AliasSessionUi> {

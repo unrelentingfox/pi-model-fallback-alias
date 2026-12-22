@@ -9,6 +9,7 @@ import type {
 	Model,
 	ProviderResponse,
 	StreamOptions,
+	TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { agentLoop, type AgentMessage } from "@earendil-works/pi-agent-core";
@@ -439,7 +440,7 @@ test("current Pi agent-loop saves only compact final target content", async () =
 		{ type: "start", partial: final }, partialEvent(final), doneEvent(final),
 	) }, { policy: livePolicy() });
 	const config = { model: aliasModel(), convertToLlm: (messages: AgentMessage[]) => messages as never };
-	const loop = agentLoop([{ role: "user", content: "hello", timestamp: 1 }], { systemPrompt: "", messages: [], tools: [] }, config, undefined, () => stream);
+	const loop = agentLoop([{ role: "user", content: "hello", timestamp: 1 }], { messages: [], tools: [] }, config, undefined, () => stream);
 	let starts = 0;
 	let ends = 0;
 	for await (const event of loop) {
@@ -456,7 +457,7 @@ test("current Pi agent-loop saves only compact final target content", async () =
 	assert.equal(assistant.length, 1);
 	assert.deepEqual(assistant[0]!.content, final.content);
 	let requested = false;
-	const second = agentLoop([{ role: "user", content: "continue", timestamp: 2 }], { systemPrompt: "", messages, tools: [] }, config, undefined, (_model, context) => {
+	const second = agentLoop([{ role: "user", content: "continue", timestamp: 2 }], { messages, tools: [] }, config, undefined, (_model, context) => {
 		requested = true;
 		const saved = context.messages.filter((message) => message.role === "assistant");
 		assert.equal(saved.length, 1);
@@ -626,7 +627,7 @@ function aliasStream(
 		onFailover: () => undefined,
 	} as unknown as Parameters<typeof createAliasStreams>[0]);
 	return {
-		stream: streams.stream(aliasModel(), options.context ?? { messages: [] }, options.streamOptions),
+		stream: streams.stream(aliasModel(), (options.context ?? { messages: [] }) as TranscriptContext, options.streamOptions),
 		activeTargets,
 	};
 }
