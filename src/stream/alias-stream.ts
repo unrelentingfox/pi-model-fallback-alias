@@ -220,6 +220,29 @@ function emptyThinkingBlocks(length: number): AssistantMessage["content"] {
 	return Array.from({ length }, () => ({ type: "thinking", thinking: "" }));
 }
 
+/**
+ * Drop assistant thinking blocks from the outgoing context.
+ *
+ * Alias responses are stored under the alias identity, never the target's, so
+ * pi-ai always treats replayed history as cross-model and rewrites every
+ * thinking block into a plain text block attributed to the assistant. Anthropic
+ * safety classifiers read that as reproduced model reasoning and decline the
+ * request with `reasoning_extraction`. The blocks cannot be replayed as
+ * reasoning anyway, so removing them costs nothing and keeps reasoning out of
+ * the request. Visible text, tool calls, and tool results are preserved.
+ */
+function withoutAssistantThinking(context: Context): Context {
+	let changed = false;
+	const messages = context.messages.map((message) => {
+		if (message.role !== "assistant") return message;
+		const content = message.content.filter((block) => block.type !== "thinking");
+		if (content.length === message.content.length) return message;
+		changed = true;
+		return { ...message, content };
+	});
+	return changed ? { ...context, messages } : context;
+}
+
 function openTargetStream(
 	kind: StreamKind,
 	target: { model: Model<Api>; provider: Provider; auth: ResolvedTargetAuth },
@@ -228,9 +251,10 @@ function openTargetStream(
 	signal: AbortSignal | undefined,
 ): AssistantMessageEventStream {
 	const request = requestOptions(options, target.auth, signal);
+	const outgoing = withoutAssistantThinking(context);
 	return kind === "streamSimple"
-		? target.provider.streamSimple(target.model, context, request as SimpleStreamOptions)
-		: target.provider.stream(target.model, context, request);
+		? target.provider.streamSimple(target.model, outgoing, request as SimpleStreamOptions)
+		: target.provider.stream(target.model, outgoing, request);
 }
 
 function withResponseCapture<T extends StreamOptions | SimpleStreamOptions>(

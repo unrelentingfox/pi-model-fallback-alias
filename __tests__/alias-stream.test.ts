@@ -3,6 +3,7 @@ import test from "node:test";
 import type {
 	Api,
 	AssistantMessage,
+	Context,
 	AssistantMessageEvent,
 	AssistantMessageEventStream,
 	Model,
@@ -94,6 +95,49 @@ test("rewrites fallback success while retaining the fallback target", async () =
 	assert.equal(events.length, 1);
 	assertAliasIdentity(doneOf(events[0]!), "fallback-model");
 	assert.equal(activeTargets.get("coder"), "target/fallback-model");
+});
+
+test("removes assistant thinking from the outgoing context without mutating the caller's", async () => {
+	const history: Context = {
+		messages: [
+			{ role: "user", content: [{ type: "text", text: "question" }], timestamp: 120 },
+			targetMessage({
+				content: [
+					{ type: "thinking", thinking: "private reasoning", thinkingSignature: "sig" },
+					{ type: "text", text: "answer" },
+				],
+			}),
+			{ role: "user", content: [{ type: "text", text: "follow-up" }], timestamp: 124 },
+		],
+	};
+	const expected = structuredClone(history);
+	let received: Context | undefined;
+	const { stream } = aliasStream(
+		{ "target-model": [doneEvent(targetMessage())] },
+		{ context: history, onContext: (context) => (received = context) },
+	);
+
+	await collect(stream);
+
+	const forwarded = received!.messages as AssistantMessage[];
+	assert.deepEqual(forwarded[1]!.content, [{ type: "text", text: "answer" }]);
+	assert.equal(forwarded.length, 3);
+	assert.deepEqual(forwarded[0], expected.messages[0]);
+	assert.deepEqual(forwarded[2], expected.messages[2]);
+	assert.deepEqual(history, expected);
+});
+
+test("keeps a thinking-free context untouched", async () => {
+	const history: Context = { messages: [targetMessage()] };
+	let received: Context | undefined;
+	const { stream } = aliasStream(
+		{ "target-model": [doneEvent(targetMessage())] },
+		{ context: history, onContext: (context) => (received = context) },
+	);
+
+	await collect(stream);
+
+	assert.strictEqual(received, history);
 });
 
 test("reports each selected target immediately", async () => {
@@ -480,6 +524,8 @@ function streamFor(events: readonly AssistantMessageEvent[] | AsyncIterable<Assi
 interface AliasStreamTestOptions {
 	providerResponse?: ProviderResponse;
 	streamOptions?: StreamOptions;
+	context?: Context;
+	onContext?(context: Context): void;
 	log?(event: string, data?: Record<string, unknown>): void;
 	onTargetSelected?(role: string, targetRef: string): void;
 	policy?: AliasPolicy;
@@ -506,10 +552,12 @@ function aliasStream(
 				},
 				getProvider() {
 					return {
-						stream(model: Model<Api>, _context: unknown, streamOptions?: StreamOptions) {
+						stream(model: Model<Api>, context: unknown, streamOptions?: StreamOptions) {
+							options.onContext?.(context as Context);
 							return providerEvents(responses[model.id]!, streamOptions, options.providerResponse);
 						},
-						streamSimple(model: Model<Api>, _context: unknown, streamOptions?: StreamOptions) {
+						streamSimple(model: Model<Api>, context: unknown, streamOptions?: StreamOptions) {
+							options.onContext?.(context as Context);
 							return providerEvents(responses[model.id]!, streamOptions, options.providerResponse);
 						},
 					};
@@ -528,7 +576,10 @@ function aliasStream(
 		onTargetSelected: options.onTargetSelected ?? (() => undefined),
 		onFailover: () => undefined,
 	} as unknown as Parameters<typeof createAliasStreams>[0]);
-	return { stream: streams.stream(aliasModel(), { messages: [] }, options.streamOptions), activeTargets };
+	return {
+		stream: streams.stream(aliasModel(), options.context ?? { messages: [] }, options.streamOptions),
+		activeTargets,
+	};
 }
 
 async function* providerEvents(
