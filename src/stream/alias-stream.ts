@@ -15,6 +15,7 @@ import {
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { PolicyLoad } from "../alias-config.ts";
 import { mirrorTargetMetadata, targetsFor, ZERO_COST } from "../alias/alias-model.ts";
+import { ALIAS_API_ID } from "../alias/api-registration.ts";
 import type { DebugLog } from "../debug-log.ts";
 import {
 	describeFailure,
@@ -30,6 +31,8 @@ import type { AliasSession } from "../status/session-status.ts";
 import { resolveAuthenticatedTarget } from "./target-auth.ts";
 
 type Registry = ExtensionContext["modelRegistry"];
+/** An alias response; `aliasTarget` is the identity of the target that produced it. */
+type AliasAssistantMessage = AssistantMessage & { aliasTarget?: Pick<AssistantMessage, "api" | "provider" | "model"> };
 type StreamKind = keyof Pick<ProviderStreams, "stream" | "streamSimple">;
 
 interface AliasStreamDependencies {
@@ -221,26 +224,37 @@ function emptyThinkingBlocks(length: number): AssistantMessage["content"] {
 }
 
 /**
- * Drop assistant thinking blocks from the outgoing context.
+ * Prepare history for one target as if the target had been called directly.
  *
- * Alias responses are stored under the alias identity, never the target's, so
- * pi-ai always treats replayed history as cross-model and rewrites every
- * thinking block into a plain text block attributed to the assistant. Anthropic
- * safety classifiers read that as reproduced model reasoning and decline the
- * request with `reasoning_extraction`. The blocks cannot be replayed as
- * reasoning anyway, so removing them costs nothing and keeps reasoning out of
- * the request. Visible text, tool calls, and tool results are preserved.
+ * Alias responses are stored under the alias identity, so pi-ai treats them as
+ * cross-model and rewrites their thinking into plain assistant text, which
+ * Anthropic declines as `reasoning_extraction`. Responses this target produced
+ * get its identity back, so signed thinking replays intact. Thinking from any
+ * other model, from alias responses without `aliasTarget`, or without a
+ * signature is dropped, since pi-ai would send it as text. Visible text, tool
+ * calls, and tool results are preserved.
  */
-function withoutAssistantThinking(context: Context): Context {
+function forTarget(context: Context, target: Model<Api>): Context {
 	let changed = false;
 	const messages = context.messages.map((message) => {
 		if (message.role !== "assistant") return message;
-		const content = message.content.filter((block) => block.type !== "thinking");
-		if (content.length === message.content.length) return message;
-		changed = true;
-		return { ...message, content };
+		const replayed = replayFor(message, target);
+		changed ||= replayed !== message;
+		return replayed;
 	});
 	return changed ? { ...context, messages } : context;
+}
+
+function replayFor(message: AliasAssistantMessage, target: Model<Api>): AssistantMessage {
+	const source = message.api === ALIAS_API_ID ? message.aliasTarget : message;
+	const sameTarget = source?.api === target.api && source.provider === target.provider && source.model === target.id;
+	const content = message.content.filter(
+		(block) => block.type !== "thinking" || (sameTarget && !!block.thinkingSignature?.trim()),
+	);
+	if (!sameTarget || source === message) {
+		return content.length === message.content.length ? message : { ...message, content };
+	}
+	return { ...message, api: target.api, provider: target.provider, model: target.id, content };
 }
 
 function openTargetStream(
@@ -251,7 +265,7 @@ function openTargetStream(
 	signal: AbortSignal | undefined,
 ): AssistantMessageEventStream {
 	const request = requestOptions(options, target.auth, signal);
-	const outgoing = withoutAssistantThinking(context);
+	const outgoing = forTarget(context, target.model);
 	return kind === "streamSimple"
 		? target.provider.streamSimple(target.model, outgoing, request as SimpleStreamOptions)
 		: target.provider.stream(target.model, outgoing, request);
@@ -311,13 +325,14 @@ function withAliasIdentity(event: AssistantMessageEvent, aliasModel: Model<Api>)
 	return { ...event, partial: withAliasMessageIdentity(event.partial, aliasModel) };
 }
 
-function withAliasMessageIdentity(message: AssistantMessage, aliasModel: Model<Api>): AssistantMessage {
+function withAliasMessageIdentity(message: AssistantMessage, aliasModel: Model<Api>): AliasAssistantMessage {
 	return {
 		...message,
 		api: aliasModel.api,
 		provider: aliasModel.provider,
 		model: aliasModel.id,
 		responseModel: message.responseModel ?? message.model,
+		aliasTarget: { api: message.api, provider: message.provider, model: message.model },
 	};
 }
 

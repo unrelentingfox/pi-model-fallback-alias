@@ -151,7 +151,10 @@ Use an alias anywhere Pi accepts a model reference:
   remains.
 - The alias model mirrors the selected target's context window, output limit,
   and cost. Assistant messages preserve the logical alias identity while
-  `responseModel` records the concrete model.
+  `responseModel` records the concrete model and `aliasTarget` records the
+  target that answered. When that target answers again, its earlier turns
+  replay as they would for a direct call, with signed thinking intact.
+  Thinking from any other model is dropped before the request.
 - `/model-alias-reset-cooldown` clears cooldowns in the configured scope.
 - `/model-alias-targets [role]` renders all flattened fallback chains, or one selected
   role, in the transcript.
