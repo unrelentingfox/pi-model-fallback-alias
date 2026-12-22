@@ -4,11 +4,15 @@ import { ALIAS_API_ID } from "./api-registration.ts";
 import {
 	describeFailure,
 	resolveFirstTarget,
+	resolveTargetReference,
 	type AliasMap,
 } from "../fallback/index.ts";
 
 const PLACEHOLDER_CONTEXT_WINDOW = 1_000_000;
 const PLACEHOLDER_MAX_TOKENS = 262_144;
+const PROMPT_CACHE_TIERS = ["short", "long"] as const;
+
+type PromptCache = { short?: number; long?: number };
 
 export const ZERO_COST = Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 
@@ -32,8 +36,10 @@ export function aliasModel(id: string, providerId: string): Model<Api> {
 export function initializeAliasMetadata(aliases: AliasMap, aliasModels: Model<Api>[], registry: Registry): void {
 	for (const aliasModel of aliasModels) {
 		try {
-			const target = resolveFirstTarget(aliasModel.id, targetsFor(aliasModel, aliases), registry);
+			const targets = targetsFor(aliasModel, aliases);
+			const target = resolveFirstTarget(aliasModel.id, targets, registry);
 			mirrorTargetMetadata(aliasModel, aliasModels, target.model);
+			Object.assign(aliasModel, { promptCache: minimumPromptCache(aliasModel.id, targets, registry) });
 		} catch (error) {
 			console.warn(
 				`[pi-model-alias] Metadata initialization failed; will retry at stream time: ${describeFailure(error)}`,
@@ -60,3 +66,24 @@ export function mirrorTargetMetadata(aliasModel: Model<Api>, aliasModels: Model<
 		model.thinkingLevelMap = targetModel.thinkingLevelMap;
 	}
 }
+
+// Any target can serve a cache warm after a fallback, so use the shortest lifetime of all targets.
+export function minimumPromptCache(aliasId: string, targets: readonly string[], registry: Registry): PromptCache | undefined {
+	const caches = targets.map((targetRef) => targetPromptCache(aliasId, targetRef, registry));
+	const promptCache: PromptCache = {};
+	for (const tier of PROMPT_CACHE_TIERS) {
+		const lifetimes = caches.map((cache) => cache?.[tier]);
+		if (lifetimes.every((seconds): seconds is number => seconds !== undefined)) promptCache[tier] = Math.min(...lifetimes);
+	}
+	return Object.keys(promptCache).length > 0 ? promptCache : undefined;
+}
+
+function targetPromptCache(aliasId: string, targetRef: string, registry: Registry): PromptCache | undefined {
+	try {
+		const { model } = resolveTargetReference(aliasId, targetRef, registry);
+		return (model as { promptCache?: PromptCache }).promptCache;
+	} catch {
+		return undefined;
+	}
+}
+

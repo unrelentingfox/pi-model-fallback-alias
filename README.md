@@ -150,7 +150,9 @@ Use an alias anywhere Pi accepts a model reference:
   total pre-commit interval. A timeout is active only while another target
   remains.
 - The alias model mirrors the selected target's context window, output limit,
-  and cost. Assistant messages preserve the logical alias identity while
+  and cost. Its prompt cache lifetime, which Pi uses for cache warming, is
+  the shortest lifetime of all its targets; a tier that any target lacks is
+  omitted. Assistant messages preserve the logical alias identity while
   `responseModel` records the concrete model and `aliasTarget` records the
   target that answered. When that target answers again, its earlier turns
   replay as they would for a direct call, with signed thinking intact.
