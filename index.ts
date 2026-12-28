@@ -5,6 +5,7 @@ import { aliasModel, initializeAliasMetadata } from "./src/alias/alias-model.ts"
 import { createAliasStreams } from "./src/stream/alias-stream.ts";
 import { registerAliasApiProvider } from "./src/alias/api-registration.ts";
 import { createAliasAuth } from "./src/alias/auth-gate.ts";
+import { cacheWarmingDecision } from "./src/alias/cache-warming.ts";
 import { createSharedCooldownRegistry } from "./src/cooldown-store.ts";
 import { createDebugLog, type DebugLog } from "./src/debug-log.ts";
 import { createCooldownRegistry, describeFailure, type AliasConfig, type CooldownRegistry } from "./src/fallback/index.ts";
@@ -92,6 +93,7 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 		},
 		model: undefined,
 		activeTargets: new Map(),
+		lastRequestOptions: new Map(),
 	};
 	let lastPushedText: string | undefined;
 	const publishStatus = () => {
@@ -221,6 +223,9 @@ export function installPiModelAlias(pi: ExtensionAPI, dependencies: PiModelAlias
 		}
 	});
 
+	pi.on("cache_warming_decision", (_event, ctx) =>
+		ctx.model?.provider === PROVIDER_ID ? cacheWarmingDecision(ctx.model.id, session) : undefined,
+	);
 	pi.on("session_shutdown", () => {
 		forgetSessionStreams();
 		retryPending = undefined;
